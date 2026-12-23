@@ -34,6 +34,9 @@ interface RenstraTopbarProps {
   onOpenPeriodeSettings: () => void;
   supabaseStatus?: SupabaseSyncStatus;
   onOpenSupabaseSettings?: () => void;
+  onRefreshCloudData?: () => Promise<boolean>;
+  isRefreshingCloud?: boolean;
+  lastSyncedAt?: string | null;
   isDark: boolean;
   setIsDark: (dark: boolean) => void;
   uiPrefs?: UiPreferences;
@@ -112,6 +115,9 @@ export const RenstraTopbar: React.FC<RenstraTopbarProps> = ({
   onOpenPeriodeSettings,
   supabaseStatus,
   onOpenSupabaseSettings,
+  onRefreshCloudData,
+  isRefreshingCloud = false,
+  lastSyncedAt,
   isDark,
   setIsDark,
   uiPrefs,
@@ -288,6 +294,42 @@ export const RenstraTopbar: React.FC<RenstraTopbarProps> = ({
             </>
           )}
         </button>
+
+        {/* Manual Refresh / Sinkronkan Data Terbaru */}
+        {onRefreshCloudData && supabaseStatus?.mode === 'supabase' && (() => {
+          const syncedLabel = lastSyncedAt
+            ? new Date(lastSyncedAt).toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : null;
+          const isSpinning =
+            isRefreshingCloud || supabaseStatus?.state === 'syncing';
+          return (
+            <button
+              type="button"
+              onClick={() => void onRefreshCloudData()}
+              disabled={isSpinning}
+              title={
+                syncedLabel
+                  ? `Refresh data terbaru dari Supabase (Terakhir sinkron: ${syncedLabel})`
+                  : 'Refresh data terbaru dari Supabase'
+              }
+              aria-label="Refresh data terbaru"
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-stone-100 dark:bg-zinc-800/90 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-stone-200/80 dark:hover:bg-zinc-700 disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0 ${
+                  isSpinning ? 'animate-spin' : ''
+                }`}
+                aria-hidden="true"
+              />
+              <span className="hidden xl:inline font-mono text-[11px] tabular-nums">
+                {syncedLabel ? syncedLabel : 'Refresh'}
+              </span>
+            </button>
+          );
+        })()}
 
         {/* Compact Database Status Chip */}
         {onOpenSupabaseSettings && (

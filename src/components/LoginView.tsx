@@ -21,8 +21,6 @@ import { MasterPegawai } from '../types/master';
 import {
   authenticateUser,
   AuthSession,
-  DEFAULT_ADMIN_PASSWORD,
-  DEFAULT_ADMIN_USERNAME,
 } from '../utils/authSession';
 import { SelarasLogo } from './SelarasLogo';
 
@@ -59,10 +57,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
     [pegawaiList]
   );
 
+  const isUsingDefaultPassword = (peg: MasterPegawai): boolean => {
+    const storedPwd = (peg.passwordLogin || '').trim();
+    if (!storedPwd) return true;
+    const cleanNip = peg.nip.replace(/\s+/g, '');
+    return (
+      storedPwd === peg.nip.trim() ||
+      storedPwd.replace(/\s+/g, '') === cleanNip
+    );
+  };
+
+  const defaultPasswordPegawai = useMemo(
+    () => activePegawai.filter(isUsingDefaultPassword),
+    [activePegawai]
+  );
+
   const filteredHelperPegawai = useMemo(() => {
     const q = helperSearch.trim().toLowerCase();
-    if (!q) return activePegawai.slice(0, 12);
-    return activePegawai
+    if (!q) return defaultPasswordPegawai.slice(0, 12);
+    return defaultPasswordPegawai
       .filter(
         (p) =>
           p.nama.toLowerCase().includes(q) ||
@@ -70,7 +83,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           p.bidangNama.toLowerCase().includes(q)
       )
       .slice(0, 12);
-  }, [activePegawai, helperSearch]);
+  }, [defaultPasswordPegawai, helperSearch]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,16 +97,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     onLoginSuccess(result.session);
   };
 
-  const handleQuickFillAdmin = () => {
-    setIdentifier(DEFAULT_ADMIN_USERNAME);
-    setPassword(DEFAULT_ADMIN_PASSWORD);
-    setErrorMsg('');
-  };
-
   const handleQuickFillPegawai = (peg: MasterPegawai) => {
     const cleanNip = peg.nip.replace(/\s+/g, '');
     setIdentifier(cleanNip);
-    setPassword((peg.passwordLogin || cleanNip).trim());
+    setPassword(cleanNip);
     setErrorMsg('');
   };
 
@@ -388,24 +395,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   className="overflow-hidden"
                 >
                   <div className="px-3.5 pb-3.5 pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-                      <div>
-                        <div className="font-bold text-zinc-900 dark:text-zinc-100">
-                          Admin SKPD
-                        </div>
-                        <div className="text-[11px] font-mono text-zinc-600 dark:text-zinc-400">
-                          {DEFAULT_ADMIN_USERNAME} / {DEFAULT_ADMIN_PASSWORD}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleQuickFillAdmin}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90"
-                      >
-                        Isi Form
-                      </button>
-                    </div>
-
                     <div className="space-y-1.5">
                       <div className="relative">
                         <Search
@@ -422,33 +411,39 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       </div>
 
                       <div className="max-h-36 overflow-y-auto divide-y divide-zinc-200/70 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">
-                        {filteredHelperPegawai.map((p) => (
-                          <div
-                            key={p.id}
-                            className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 hover:bg-stone-50 dark:hover:bg-zinc-800/60"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                                {p.nama}
-                              </div>
-                              <div className="text-[10px] text-zinc-600 dark:text-zinc-400 truncate">
-                                <span className="font-mono">{p.nip}</span> ·{' '}
-                                {p.statusKepegawaian || 'PNS'}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleQuickFillPegawai(p)}
-                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25"
-                            >
-                              <CheckCircle2
-                                className="w-3 h-3"
-                                aria-hidden="true"
-                              />
-                              <span>Pilih</span>
-                            </button>
+                        {filteredHelperPegawai.length === 0 ? (
+                          <div className="px-3 py-3 text-center text-[11px] text-zinc-500 dark:text-zinc-400 bg-white dark:bg-zinc-900">
+                            Tidak ada akun dengan password default yang cocok.
                           </div>
-                        ))}
+                        ) : (
+                          filteredHelperPegawai.map((p) => (
+                            <div
+                              key={p.id}
+                              className="px-2.5 py-1.5 flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 hover:bg-stone-50 dark:hover:bg-zinc-800/60"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                                  {p.nama}
+                                </div>
+                                <div className="text-[10px] text-zinc-600 dark:text-zinc-400 truncate">
+                                  <span className="font-mono">{p.nip}</span> ·{' '}
+                                  {p.statusKepegawaian || 'PNS'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleQuickFillPegawai(p)}
+                                className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25"
+                              >
+                                <CheckCircle2
+                                  className="w-3 h-3"
+                                  aria-hidden="true"
+                                />
+                                <span>Pilih</span>
+                              </button>
+                            </div>
+                          ))
+                        )}
                       </div>
                     </div>
                   </div>

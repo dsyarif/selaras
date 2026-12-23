@@ -319,6 +319,10 @@ export default function App() {
     useState<boolean>(false);
   const [supabaseSyncStatus, setSupabaseSyncStatus] =
     useState<SupabaseSyncStatus>(() => getSupabaseSyncStatus());
+  const [isRefreshingCloud, setIsRefreshingCloud] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const isRefreshingCloudRef = useRef<boolean>(false);
+  const lastSyncTimestampRef = useRef<number>(0);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileOpen, setIsMobileOpen] = useState<boolean>(false);
 
@@ -488,6 +492,8 @@ export default function App() {
 
       if (diskData.exists) {
         applyHydratedPayload(diskData);
+        setLastSyncedAt(new Date().toISOString());
+        lastSyncTimestampRef.current = Date.now();
 
         // Jika variabel lingkungan VITE_SUPABASE_URL aktif tetapi cloud masih kosong,
         // otomatis migrasi data lokal dari sim_database.json ke Supabase sekali jalan.
@@ -570,11 +576,76 @@ export default function App() {
   };
 
   const handlePullFromSupabase = async (): Promise<boolean> => {
-    const cloudData = await fetchFromSupabaseDatabase();
-    if (!cloudData || !cloudData.exists) return false;
-    applyHydratedPayload(cloudData);
-    return true;
+    if (isRefreshingCloudRef.current) return false;
+    isRefreshingCloudRef.current = true;
+    setIsRefreshingCloud(true);
+    try {
+      const cloudData = await fetchFromSupabaseDatabase();
+      if (!cloudData || !cloudData.exists) return false;
+      applyHydratedPayload(cloudData);
+      setLastSyncedAt(new Date().toISOString());
+      lastSyncTimestampRef.current = Date.now();
+      return true;
+    } finally {
+      isRefreshingCloudRef.current = false;
+      setIsRefreshingCloud(false);
+    }
   };
+
+  // Auto-refresh berkala (saat tab kembali aktif + polling tiap 3 menit)
+  useEffect(() => {
+    if (supabaseSyncStatus.mode !== 'supabase') return;
+    if (
+      supabaseSyncStatus.state === 'empty_cloud' ||
+      supabaseSyncStatus.state === 'schema_missing'
+    ) {
+      return;
+    }
+
+    const AUTO_REFRESH_COOLDOWN_MS = 60 * 1000;
+    const AUTO_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
+
+    const isUserActivelyEditing = () => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
+
+    const maybeRefresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (isUserActivelyEditing()) return;
+      if (isRefreshingCloudRef.current) return;
+      if (Date.now() - lastSyncTimestampRef.current < AUTO_REFRESH_COOLDOWN_MS) {
+        return;
+      }
+      void handlePullFromSupabase();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        maybeRefresh();
+      }
+    };
+
+    window.addEventListener('focus', maybeRefresh);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = window.setInterval(
+      maybeRefresh,
+      AUTO_REFRESH_INTERVAL_MS
+    );
+
+    return () => {
+      window.removeEventListener('focus', maybeRefresh);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [supabaseSyncStatus.mode, supabaseSyncStatus.state]);
 
   const handleUpdatePeriodeSettings = (nextSettings: PeriodeSettingsState) => {
     setPeriodeSettings(nextSettings);
@@ -2142,6 +2213,9 @@ export default function App() {
           onOpenPeriodeSettings={() => setIsPeriodeModalOpen(true)}
           supabaseStatus={supabaseSyncStatus}
           onOpenSupabaseSettings={() => setIsSupabaseModalOpen(true)}
+          onRefreshCloudData={handlePullFromSupabase}
+          isRefreshingCloud={isRefreshingCloud}
+          lastSyncedAt={lastSyncedAt}
           isDark={isDark}
           setIsDark={setIsDark}
           uiPrefs={uiPrefs}
