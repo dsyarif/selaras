@@ -353,3 +353,89 @@ test('saveToSupabaseDatabase & fetchFromSupabaseDatabase mengirim diff granular 
   assert.equal(pulled.uraianTugasState?.items.length, 1);
   assert.equal(pulled.uraianTugasState?.items[0].id, 'ut-1');
 });
+
+test('saveToSupabaseDatabase menolak overwrite sebelum hidrasi cloud selesai (proteksi renja_state)', async () => {
+  resetSupabaseSyncTracker();
+  const srv = createMockSupabaseServer();
+
+  // Simulasikan data Renja yang sudah ada di cloud
+  srv.tables.sim_state_slices.set('renja_state', {
+    slice_key: 'renja_state',
+    version: 4,
+    payload: {
+      version: 4,
+      lastUpdated: '2026-12-01T00:00:00.000Z',
+      penetapan: {
+        '2026__5.03.01.2.01.0001': {
+          key: '2026__5.03.01.2.01.0001',
+          year: 2026,
+          subkegiatanKode: '5.03.01.2.01.0001',
+          nama: 'Sub Kegiatan Uji',
+          outputSubkegiatan: '',
+          indikator: '',
+          satuan: 'Dokumen',
+          target: 12,
+          pagu: 50000000,
+          isActive: true,
+          bidangId: 'bid-1',
+          pengampuNip: '1990',
+        },
+      },
+      perubahan: {},
+      metaPenetapan: {},
+      metaPerubahan: {},
+    },
+  });
+
+  // Sebelum fetchFromSupabaseDatabase() dipanggil, simpan otomatis harus ditolak
+  const blockedSave = await saveToSupabaseDatabase(
+    {
+      renjaState: {
+        version: 4,
+        lastUpdated: '2026-12-23T00:00:00.000Z',
+        penetapan: {},
+        perubahan: {},
+        metaPenetapan: {},
+        metaPerubahan: {},
+      },
+    },
+    { overrideCfg: TEST_CFG, fetchImpl: srv.fetchMock }
+  );
+
+  assert.equal(blockedSave, false);
+  assert.equal(srv.calls.length, 0);
+  const stillIntact = srv.tables.sim_state_slices.get('renja_state') as {
+    payload: { penetapan: Record<string, { pagu: number }> };
+  };
+  assert.equal(
+    stillIntact.payload.penetapan['2026__5.03.01.2.01.0001'].pagu,
+    50000000
+  );
+
+  // Setelah hidrasi selesai, penyimpanan sah diperbolehkan
+  const pulled = await fetchFromSupabaseDatabase(TEST_CFG, srv.fetchMock);
+  assert.equal(pulled?.exists, true);
+  const allowedSave = await saveToSupabaseDatabase(
+    {
+      renjaState: {
+        ...pulled!.renjaState!,
+        penetapan: {
+          ...pulled!.renjaState!.penetapan,
+          '2026__5.03.01.2.01.0001': {
+            ...pulled!.renjaState!.penetapan['2026__5.03.01.2.01.0001'],
+            pagu: 75000000,
+          },
+        },
+      },
+    },
+    { overrideCfg: TEST_CFG, fetchImpl: srv.fetchMock }
+  );
+  assert.equal(allowedSave, true);
+  const updated = srv.tables.sim_state_slices.get('renja_state') as {
+    payload: { penetapan: Record<string, { pagu: number }> };
+  };
+  assert.equal(
+    updated.payload.penetapan['2026__5.03.01.2.01.0001'].pagu,
+    75000000
+  );
+});

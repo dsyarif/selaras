@@ -579,7 +579,6 @@ export function loadRenjaFromStorage(
   try {
     const raw = localStorage.getItem(RENJA_STORAGE_KEY);
     if (!raw) {
-      saveRenjaToStorage(initial);
       return initial;
     }
 
@@ -604,7 +603,6 @@ export function loadRenjaFromStorage(
     console.warn('Gagal membaca data Renja dari localStorage, membuat ulang default', e);
   }
 
-  saveRenjaToStorage(initial);
   return initial;
 }
 

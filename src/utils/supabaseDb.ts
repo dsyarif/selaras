@@ -1081,6 +1081,16 @@ export async function saveToSupabaseDatabase(
 
   const fetchImpl = opts?.fetchImpl || fetch;
   const forceFull = Boolean(opts?.forceFullPush);
+
+  // Proteksi kritis: jangan pernah menimpa data cloud sebelum hidrasi awal selesai
+  // kecuali pengguna memicu migrasi penuh secara eksplisit (forceFullPush).
+  if (!forceFull && !syncTracker.hydratedFromCloud) {
+    console.warn(
+      'Menunda simpan ke Supabase karena data cloud belum selesai dimuat (mencegah overwrite).'
+    );
+    return false;
+  }
+
   const allowDelete = forceFull || syncTracker.hydratedFromCloud;
 
   if (forceFull) {

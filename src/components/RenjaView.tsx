@@ -383,6 +383,9 @@ export const RenjaView: React.FC<RenjaViewProps> = ({
     mode: 'detail' | 'edit';
   } | null>(null);
   const [isResetRenjaModalOpen, setIsResetRenjaModalOpen] = useState<boolean>(false);
+  const [pendingResetAction, setPendingResetAction] = useState<
+    'clear_tahapan' | 'reset_all' | null
+  >(null);
   const [isAddFromRenstraOpen, setIsAddFromRenstraOpen] = useState<boolean>(false);
   const [isImportTargetPaguOpen, setIsImportTargetPaguOpen] = useState<boolean>(false);
 
@@ -3744,7 +3747,10 @@ export const RenjaView: React.FC<RenjaViewProps> = ({
       {/* Modal Reset / Sinkronisasi Data Renja */}
       {isResetRenjaModalOpen && (
         <ModalPortal
-          onClose={() => setIsResetRenjaModalOpen(false)}
+          onClose={() => {
+            setPendingResetAction(null);
+            setIsResetRenjaModalOpen(false);
+          }}
           maxWidthClass="max-w-lg"
           ariaLabelledBy="reset-renja-title"
         >
@@ -3757,7 +3763,10 @@ export const RenjaView: React.FC<RenjaViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setIsResetRenjaModalOpen(false)}
+              onClick={() => {
+                setPendingResetAction(null);
+                setIsResetRenjaModalOpen(false);
+              }}
               className="text-zinc-400 hover:text-white"
             >
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
@@ -3809,55 +3818,116 @@ export const RenjaView: React.FC<RenjaViewProps> = ({
               </button>
             </div>
 
-            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-rose-700 dark:text-rose-300">
-                  3. Kosongkan (Set Rp 0 &amp; Kosongkan Pengampu) Renja {tahapan} {selectedYear}
+            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/20 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-rose-700 dark:text-rose-300">
+                    3. Kosongkan (Set Rp 0 &amp; Kosongkan Pengampu) Renja {tahapan} {selectedYear}
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                    Mengatur target, pagu, bidang, dan pengampu pada Renja {tahapan} {selectedYear} kembali kosong/0.
+                  </p>
                 </div>
-                <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
-                  Mengatur target, pagu, bidang, dan pengampu pada Renja {tahapan} {selectedYear} kembali kosong/0.
-                </p>
+                {pendingResetAction !== 'clear_tahapan' && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingResetAction('clear_tahapan')}
+                    className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Kosongkan {tahapan}</span>
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClearTahapanYear(tahapan, selectedYear);
-                  setIsResetRenjaModalOpen(false);
-                }}
-                className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Kosongkan {tahapan}</span>
-              </button>
+              {pendingResetAction === 'clear_tahapan' && (
+                <div className="pt-2.5 border-t border-rose-200 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                    Yakin kosongkan seluruh Renja {tahapan} {selectedYear}?
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPendingResetAction(null)}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-semibold"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearTahapanYear(tahapan, selectedYear);
+                        setPendingResetAction(null);
+                        setIsResetRenjaModalOpen(false);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Ya, Kosongkan</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-rose-700 dark:text-rose-300">
-                  4. Reset Seluruh Tahun (2025-2030) ke Kondisi Awal
+            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/40 dark:bg-rose-950/20 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-rose-700 dark:text-rose-300">
+                    4. Reset Seluruh Tahun (2025-2030) ke Kondisi Awal
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                    Mengosongkan seluruh tahun Renja Penetapan dan Perubahan ke 0.
+                  </p>
                 </div>
-                <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
-                  Mengosongkan seluruh tahun Renja Penetapan dan Perubahan ke 0.
-                </p>
+                {pendingResetAction !== 'reset_all' && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingResetAction('reset_all')}
+                    className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Reset Semua</span>
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetRenjaAll();
-                  setIsResetRenjaModalOpen(false);
-                }}
-                className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold shrink-0 inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Reset Semua</span>
-              </button>
+              {pendingResetAction === 'reset_all' && (
+                <div className="pt-2.5 border-t border-rose-200 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                    Tindakan permanen: yakin reset SEMUA tahun Renja?
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPendingResetAction(null)}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-semibold"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetRenjaAll();
+                        setPendingResetAction(null);
+                        setIsResetRenjaModalOpen(false);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-900 text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Ya, Reset Semua</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="px-5 py-3 bg-stone-100 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 flex justify-end shrink-0">
             <button
               type="button"
-              onClick={() => setIsResetRenjaModalOpen(false)}
+              onClick={() => {
+                setPendingResetAction(null);
+                setIsResetRenjaModalOpen(false);
+              }}
               className="px-4 py-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-xs font-semibold"
             >
               Tutup

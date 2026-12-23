@@ -517,18 +517,21 @@ export default function App() {
             { forceFullPush: true }
           );
         }
-      } else if (!diskData.supabaseEmpty) {
-        void saveToDiskDatabase({
-          masterState,
-          renstraState,
-          renjaState,
-          renaksiState,
-          angkasState,
-          realisasiState,
-          uraianTugasState,
-          lkjState,
-          periodeSettings,
-        });
+      } else if (diskData.source === 'disk' && !diskData.supabaseEmpty) {
+        const supaCfg = resolveSupabaseConfig();
+        if (!supaCfg.enabled || !supaCfg.url || !supaCfg.anonKey) {
+          void saveToDiskDatabase({
+            masterState,
+            renstraState,
+            renjaState,
+            renaksiState,
+            angkasState,
+            realisasiState,
+            uraianTugasState,
+            lkjState,
+            periodeSettings,
+          });
+        }
       }
     });
 
