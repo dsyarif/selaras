@@ -1,0 +1,178 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Urbanist:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --app-font-sans: 'Poppins', 'Urbanist', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 17px;
+}
+
+:root[data-ui-font="urbanist"] {
+  --app-font-sans: 'Urbanist', 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root[data-ui-font="poppins"] {
+  --app-font-sans: 'Poppins', 'Urbanist', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root[data-ui-scale="normal"] {
+  font-size: 16px;
+}
+
+:root[data-ui-scale="nyaman"] {
+  font-size: 17px;
+}
+
+:root[data-ui-scale="besar"] {
+  font-size: 18px;
+}
+
+@theme {
+  --font-sans: var(--app-font-sans);
+  --font-mono: 'JetBrains Mono', monospace;
+  --color-zinc-750: #323238;
+  --color-zinc-850: #202024;
+}
+
+:root, html, body, #root {
+  font-family: var(--app-font-sans);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--app-font-sans);
+    height: 100%;
+    margin: 0;
+  }
+
+  code, pre, .font-mono, [class*="font-mono"] {
+    font-family: 'JetBrains Mono', monospace !important;
+  }
+
+  /* Interactive cursor affordance */
+  a[href],
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  label[for],
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* High-contrast keyboard focus ring - Corporate Bronze */
+  :focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #f59e0b;
+  }
+
+  /* Scrollbar tipis & minimalis agar tetap nyaman di-scroll tanpa mengganggu tampilan */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(161, 161, 170, 0.35) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(161, 161, 170, 0.35);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(161, 161, 170, 0.65);
+  }
+
+  .dark * {
+    scrollbar-color: rgba(113, 113, 122, 0.45) transparent;
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background-color: rgba(113, 113, 122, 0.45);
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(161, 161, 170, 0.65);
+  }
+}
+
+/* Restrained, Clean Corporate Styling (No Loud Gradients) */
+.btn-primary-bronze {
+  background-color: #b45309;
+  color: #ffffff;
+}
+
+.btn-primary-bronze:hover {
+  background-color: #92400e;
+}
+
+.bg-bronze-solid {
+  background-color: #b45309;
+  color: #ffffff;
+}
+
+.gradient-bronze-primary {
+  background-color: #b45309;
+}
+
+.gradient-bronze-hover {
+  background-color: #92400e;
+}
+
+.gradient-bronze-pill {
+  background-color: #b45309;
+}
+
+.gradient-charcoal-card {
+  background-color: #18181b;
+}
+
+.gradient-light-card {
+  background-color: #ffffff;
+}
+
+.gradient-accent-strip {
+  background-color: #b45309;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
