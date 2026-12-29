@@ -251,7 +251,7 @@ export function buildDokumenRenaksiModel(
     tahapan,
     tanggalIso,
     kopImageUrl,
-    ttdAlign = 'center',
+    ttdAlign = 'left',
     includeAnchor = true,
     anchorTte = '',
   } = params;

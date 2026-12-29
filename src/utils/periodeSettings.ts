@@ -80,6 +80,7 @@ export function loadPeriodeSettingsFromStorage(): PeriodeSettingsState {
     RENSTRA_YEARS.forEach((yr) => {
       const cur = parsed.tahunRenja[yr];
       normalizedTahun[yr] = {
+        ...cur,
         penetapanAktif: cur?.penetapanAktif ?? true,
         perubahanAktif: cur?.perubahanAktif ?? true,
         renaksiTargetAktif: cur?.renaksiTargetAktif ?? true,

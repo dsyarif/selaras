@@ -2584,6 +2584,9 @@ export default function App() {
                 bidangList={masterState.bidangList}
                 pegawaiList={masterState.pegawaiList}
                 waliKota={masterState.waliKota}
+                defaultTanggalIso={
+                  periodeSettings.tahunRenja[selectedYear]?.pkDefaultTanggalIso
+                }
               />
             )}
 
@@ -2604,6 +2607,9 @@ export default function App() {
                 bidangList={masterState.bidangList}
                 pegawaiList={masterState.pegawaiList}
                 waliKota={masterState.waliKota}
+                defaultTanggalIsoByPeriode={
+                  periodeSettings.tahunRenja[selectedYear]?.lkjDefaultTanggalIso
+                }
                 onSaveLkjNarrative={handleSaveLkjNarrative}
               />
             )}

@@ -855,7 +855,7 @@ export function buildDokumenLkjModel(
     atasanOverrideNip,
     tingkatOverride,
     includeUraianTugas = true,
-    ttdAlign = 'center',
+    ttdAlign = 'left',
     includeAnchor = true,
     anchorPihakPertama = '${ttd_pengirim1}',
     anchorPihakKedua = '${ttd_pengirim2}',

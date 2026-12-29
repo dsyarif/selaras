@@ -29,6 +29,7 @@ import {
   resolveEffectiveLkjNarrative,
 } from './dokumenLkjData';
 import {
+  buildDokumenLkjHtmlDocument,
   buildLkjFrontMatterLists,
   generateDokumenLkjDocxBytes,
 } from './dokumenLkjDocx';
@@ -1146,4 +1147,87 @@ test('parseTupoksiBlocks dan ttdAlign kiri bekerja pada paragraf, poin angka, ko
     )
   );
   assert.ok(docxText.includes('<w:jc w:val="left"/>'));
+});
+
+test('DOCX LKj memakai bookmark, PAGEREF dinamis, settings updateFields, dan HTML paginasi dinamis', () => {
+  const computedEmpty: ComputedRealisasiCollection = {
+    tujuanRows: [],
+    sasaranRows: [],
+    programRows: [],
+    kegiatanRows: [],
+    subkegiatanRows: [],
+    byNodeKey: new Map(),
+  };
+  const model = buildDokumenLkjModel({
+    pegawai: SAMPLE_PEGAWAI[1],
+    pegawaiList: SAMPLE_PEGAWAI,
+    bidangList: SAMPLE_BIDANG,
+    waliKota: DEFAULT_WALI_KOTA,
+    programs: SAMPLE_PROGRAMS,
+    renjaState: SAMPLE_RENJA,
+    angkasState: SAMPLE_ANGKAS,
+    realisasiState: SAMPLE_REALISASI,
+    computedRealisasi: computedEmpty,
+    uraianTugasState: EMPTY_UT,
+    selectedYear: 2026,
+    periode: 'tw3',
+    tahapan: 'Perubahan',
+    narrative: {
+      key: makeLkjRecordKey(2026, 'tw3', SAMPLE_PEGAWAI[1].nip),
+      year: 2026,
+      periode: 'tw3',
+      pegawaiNip: SAMPLE_PEGAWAI[1].nip,
+      tugasPokokFungsi: 'Menyusun rencana kerja tahunan.\n1. Poin satu.\n2. Poin dua.',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    },
+  });
+
+  const overrides = {
+    bab1: '1',
+    bab2: '3',
+    'tbl-2-3': '5',
+    bab3: '8',
+  };
+  const docxBytes = generateDokumenLkjDocxBytes(model, {
+    tocPageOverrides: overrides,
+  });
+  const xml = new TextDecoder().decode(docxBytes);
+
+  assert.ok(xml.includes('word/styles.xml'));
+  assert.ok(xml.includes('word/settings.xml'));
+  assert.ok(!xml.includes('<w:updateFields w:val="true"/>'));
+  assert.ok(xml.includes('w:styleId="Heading1"'));
+  assert.ok(xml.includes('w:styleId="Heading2"'));
+  assert.ok(xml.includes('w:styleId="Caption"'));
+  assert.ok(xml.includes('TOC \\o &quot;1-2&quot; \\h \\z \\u'));
+  assert.ok(xml.includes('TOC \\h \\z \\c &quot;Tabel&quot;'));
+  assert.ok(xml.includes('TOC \\h \\z \\c &quot;Gambar&quot;'));
+  assert.ok(xml.includes('SEQ Tabel \\* ARABIC'));
+  assert.ok(xml.includes('SEQ Gambar \\* ARABIC'));
+  assert.ok(xml.includes('PAGEREF lkj_bab1 \\h'));
+  assert.ok(xml.includes('PAGEREF lkj_bab2 \\h'));
+  assert.ok(xml.includes('PAGEREF lkj_tbl_2_3 \\h'));
+  assert.ok(xml.includes('PAGEREF lkj_bab3 \\h'));
+  assert.ok(xml.includes('w:name="lkj_bab1"'));
+  assert.ok(xml.includes('w:name="lkj_bab2"'));
+  assert.ok(xml.includes('w:name="lkj_tbl_2_3"'));
+  assert.ok(xml.includes('w:name="lkj_gbr_1_1"'));
+  assert.ok(xml.includes('w:name="lkj_bab3"'));
+
+  const lists = buildLkjFrontMatterLists(model, overrides);
+  const bab3Entry = lists.daftarIsi.find((i) => i.tocTarget === 'bab3');
+  const tbl23Entry = lists.daftarTabel.find((i) => i.tocTarget === 'tbl-2-3');
+  assert.equal(bab3Entry?.page, '8');
+  assert.equal(tbl23Entry?.page, '5');
+
+  const html = buildDokumenLkjHtmlDocument(model, { previewMode: true });
+  assert.ok(html.includes('data-toc-id="kata-pengantar"'));
+  assert.ok(html.includes('data-toc-id="daftar-isi"'));
+  assert.ok(html.includes('data-toc-id="daftar-tabel"'));
+  assert.ok(html.includes('data-toc-id="daftar-gambar"'));
+  assert.ok(html.includes('data-toc-id="bab1"'));
+  assert.ok(html.includes('data-toc-id="bab2"'));
+  assert.ok(html.includes('data-toc-id="bab3"'));
+  assert.ok(html.includes('window.__lkjTocMap = tocMap'));
+  assert.ok(html.includes('window.__lkjPageCount ='));
 });

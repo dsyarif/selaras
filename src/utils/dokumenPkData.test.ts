@@ -639,7 +639,7 @@ test('Dokumen PK mendukung opsi perataan tanda tangan rata kiri vs rata tengah',
     tahapan: 'Penetapan',
     tanggalIso: '2026-01-15',
   });
-  assert.equal(pkCenter.ttdAlign, 'center');
+  assert.equal(pkCenter.ttdAlign, 'left');
 
   const pkLeft = buildDokumenPkModel({
     pegawai: SAMPLE_PEGAWAI[2],

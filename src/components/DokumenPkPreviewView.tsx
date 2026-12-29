@@ -70,6 +70,7 @@ interface DokumenPkPreviewViewProps {
   bidangList: MasterBidang[];
   pegawaiList: MasterPegawai[];
   waliKota?: MasterWaliKota;
+  defaultTanggalIso?: string;
   /** Bila diisi, dokumen dikunci pada pegawai ini (mode Portal Pegawai). Bila kosong, admin bebas memilih pegawai. */
   lockedPegawai?: MasterPegawai;
 }
@@ -95,6 +96,7 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   bidangList,
   pegawaiList,
   waliKota,
+  defaultTanggalIso,
   lockedPegawai,
 }) => {
   const activePegawaiList = useMemo(
@@ -108,9 +110,10 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   const [selectedPegawaiId, setSelectedPegawaiId] = useState<string>(
     lockedPegawai?.id || activePegawaiList[0]?.id || ''
   );
-  const [tanggalIso, setTanggalIso] = useState<string>(() =>
-    getDefaultTanggalIso(selectedYear)
+  const [tanggalIso, setTanggalIso] = useState<string>(
+    () => defaultTanggalIso || getDefaultTanggalIso(selectedYear)
   );
+  const [tanggalTouched, setTanggalTouched] = useState<boolean>(false);
   const [includeAnchor, setIncludeAnchor] = useState<boolean>(true);
   const [anchorPihakPertama, setAnchorPihakPertama] =
     useState<string>('${ttd_pengirim1}');
@@ -195,6 +198,11 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   }, [isFullscreen]);
 
   useEffect(() => {
+    if (tanggalTouched) return;
+    if (defaultTanggalIso) {
+      setTanggalIso(defaultTanggalIso);
+      return;
+    }
     setTanggalIso((prev) => {
       const parts = prev.split('-');
       if (parts.length === 3) {
@@ -202,7 +210,7 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
       }
       return getDefaultTanggalIso(selectedYear);
     });
-  }, [selectedYear]);
+  }, [selectedYear, defaultTanggalIso, tanggalTouched]);
 
   const computedRealisasi = useMemo(
     () =>
@@ -460,7 +468,10 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
               id="pk-tanggal-input"
               type="date"
               value={tanggalIso}
-              onChange={(e) => setTanggalIso(e.target.value)}
+              onChange={(e) => {
+                setTanggalTouched(true);
+                setTanggalIso(e.target.value);
+              }}
               className="h-9 w-full px-3 text-xs font-mono font-semibold rounded-xl border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
             />
           </div>

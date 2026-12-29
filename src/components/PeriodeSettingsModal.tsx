@@ -498,6 +498,88 @@ export const PeriodeSettingsModal: React.FC<PeriodeSettingsModalProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Pengaturan Tanggal Default Laporan PK & LKj */}
+        {(() => {
+          const activeYrAccess = periodeSettings.tahunRenja[selectedYear] || {
+            penetapanAktif: true,
+            perubahanAktif: true,
+            renaksiTargetAktif: true,
+            twAktif: [true, true, true, true] as [boolean, boolean, boolean, boolean],
+          };
+          const updateDefaultDocDate = (
+            kind: 'pk' | 'tw1' | 'tw2' | 'tw3' | 'tw4',
+            iso: string
+          ) => {
+            const nextEntry =
+              kind === 'pk'
+                ? { ...activeYrAccess, pkDefaultTanggalIso: iso || undefined }
+                : {
+                    ...activeYrAccess,
+                    lkjDefaultTanggalIso: {
+                      ...(activeYrAccess.lkjDefaultTanggalIso || {}),
+                      [kind]: iso || undefined,
+                    },
+                  };
+            onUpdatePeriodeSettings({
+              ...periodeSettings,
+              tahunRenja: {
+                ...periodeSettings.tahunRenja,
+                [selectedYear]: nextEntry,
+              },
+              lastUpdated: new Date().toISOString(),
+            });
+          };
+
+          return (
+            <div className="mt-3 p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+              <div>
+                <h4 className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                  Tanggal Default Dokumen PK &amp; LKj (TA {selectedYear})
+                </h4>
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  Digunakan sebagai tanggal default di Portal Pegawai. Pegawai tetap dapat mengubah tanggalnya sendiri.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div>
+                  <label
+                    htmlFor="default-date-pk"
+                    className="block text-[10px] font-bold text-zinc-600 dark:text-zinc-400 mb-1"
+                  >
+                    PK {selectedYear}
+                  </label>
+                  <input
+                    id="default-date-pk"
+                    type="date"
+                    value={activeYrAccess.pkDefaultTanggalIso || ''}
+                    onChange={(e) => updateDefaultDocDate('pk', e.target.value)}
+                    className="w-full min-h-8 px-2 py-1 text-[11px] font-mono rounded-lg border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+                  />
+                </div>
+                {(['tw1', 'tw2', 'tw3', 'tw4'] as const).map((twKey, idx) => (
+                  <div key={twKey}>
+                    <label
+                      htmlFor={`default-date-lkj-${twKey}`}
+                      className="block text-[10px] font-bold text-zinc-600 dark:text-zinc-400 mb-1"
+                    >
+                      LKj TW {['I', 'II', 'III', 'IV'][idx]}
+                    </label>
+                    <input
+                      id={`default-date-lkj-${twKey}`}
+                      type="date"
+                      value={activeYrAccess.lkjDefaultTanggalIso?.[twKey] || ''}
+                      onChange={(e) =>
+                        updateDefaultDocDate(twKey, e.target.value)
+                      }
+                      className="w-full min-h-8 px-2 py-1 text-[11px] font-mono rounded-lg border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Compact Footer */}

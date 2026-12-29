@@ -219,8 +219,16 @@ function wPara(
     tabLeftPos?: number;
     tabRightDotPos?: number;
     sectPrXml?: string;
+    bookmark?: { id: number; name: string };
+    styleId?: string;
+    outlineLvl?: number;
   }
 ): string {
+  const pStyle = opts?.styleId ? `<w:pStyle w:val="${opts.styleId}"/>` : '';
+  const oLvl =
+    opts?.outlineLvl !== undefined
+      ? `<w:outlineLvl w:val="${opts.outlineLvl}"/>`
+      : '';
   const jc = opts?.align ? `<w:jc w:val="${opts.align}"/>` : '';
   const pb = opts?.pageBreakBefore ? '<w:pageBreakBefore/>' : '';
   const kn = opts?.keepNext ? '<w:keepNext/>' : '';
@@ -252,45 +260,133 @@ function wPara(
   }
   const ind = indAttrs.length > 0 ? `<w:ind ${indAttrs.join(' ')}/>` : '';
   const sect = opts?.sectPrXml || '';
-  return `<w:p><w:pPr>${pb}${kn}${bdr}${tabs}${jc}${spacing}${ind}${sect}</w:pPr>${runsXml}</w:p>`;
+  const bodyRuns = opts?.bookmark
+    ? `<w:bookmarkStart w:id="${opts.bookmark.id}" w:name="${xmlEscape(
+        opts.bookmark.name
+      )}"/>${runsXml}<w:bookmarkEnd w:id="${opts.bookmark.id}"/>`
+    : runsXml;
+  return `<w:p><w:pPr>${pStyle}${pb}${kn}${bdr}${tabs}${jc}${spacing}${ind}${oLvl}${sect}</w:pPr>${bodyRuns}</w:p>`;
+}
+
+export function tocBookmarkName(tocTarget: string): string {
+  return `lkj_${tocTarget.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+}
+
+function wPageRefField(
+  bookmarkName: string,
+  cachedPage: string,
+  opts?: { bold?: boolean; size?: number }
+): string {
+  const sz = opts?.size ?? 24;
+  const bold = opts?.bold ? '<w:b/><w:bCs/>' : '';
+  const rPr = `<w:rPr><w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>${bold}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+  return [
+    `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>`,
+    `<w:r>${rPr}<w:instrText xml:space="preserve"> PAGEREF ${xmlEscape(
+      bookmarkName
+    )} \\h </w:instrText></w:r>`,
+    `<w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>`,
+    `<w:r>${rPr}<w:t>${xmlEscape(cachedPage)}</w:t></w:r>`,
+    `<w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`,
+  ].join('');
+}
+
+function wSeqField(
+  seqName: string,
+  cachedValue: string,
+  opts?: { bold?: boolean; size?: number }
+): string {
+  const sz = opts?.size ?? 22;
+  const bold = opts?.bold ? '<w:b/><w:bCs/>' : '';
+  const rPr = `<w:rPr><w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>${bold}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+  return [
+    `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>`,
+    `<w:r>${rPr}<w:instrText xml:space="preserve"> SEQ ${xmlEscape(
+      seqName
+    )} \\* ARABIC \\r ${xmlEscape(cachedValue)} </w:instrText></w:r>`,
+    `<w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>`,
+    `<w:r>${rPr}<w:t>${xmlEscape(cachedValue)}</w:t></w:r>`,
+    `<w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`,
+  ].join('');
+}
+
+function wCaptionPara(
+  label: 'Tabel' | 'Gambar',
+  chapterNum: number,
+  seqNum: number,
+  title: string,
+  opts?: { spaceAfter?: number; bookmark?: { id: number; name: string } }
+): string {
+  const runs = [
+    wRun(`${label} ${chapterNum}. `, { bold: true, size: 22 }),
+    wSeqField(label, String(seqNum), { bold: true, size: 22 }),
+    wRun(` ${title}`, { bold: true, size: 22 }),
+  ].join('');
+  return wPara(runs, {
+    styleId: 'Caption',
+    align: 'center',
+    keepNext: true,
+    spaceAfter: opts?.spaceAfter ?? 80,
+    line: 280,
+    bookmark: opts?.bookmark,
+  });
+}
+
+function wTocFieldBlock(instruction: string, cachedXml: string): string {
+  const rPr = `<w:rPr><w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>`;
+  return [
+    wPara(
+      [
+        `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>`,
+        `<w:r>${rPr}<w:instrText xml:space="preserve"> ${xmlEscape(
+          instruction
+        )} </w:instrText></w:r>`,
+        `<w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>`,
+      ].join(''),
+      { spaceBefore: 0, spaceAfter: 0, line: 240 }
+    ),
+    cachedXml,
+    wPara(`<w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`, {
+      spaceBefore: 0,
+      spaceAfter: 0,
+      line: 240,
+    }),
+  ].join('');
 }
 
 function wBabHeading(
   babNum: string,
   babTitle: string,
-  pageBreakBefore = false
+  pageBreakBefore = false,
+  bookmark?: { id: number; name: string }
 ): string {
-  return [
-    wPara(
-      wRun(babNum, { bold: true, size: 48, color: BAB_ACCENT_HEX }),
-      {
-        align: 'left',
-        pageBreakBefore,
-        keepNext: true,
-        spaceBefore: 0,
-        spaceAfter: 0,
-        line: 260,
-      }
-    ),
-    wPara(
-      wRun(babTitle, { bold: true, size: 48, color: BAB_ACCENT_HEX }),
-      {
-        align: 'left',
-        keepNext: true,
-        spaceBefore: 0,
-        spaceAfter: 240,
-        line: 260,
-        bottomBorderColor: BAB_ACCENT_HEX,
-        bottomBorderSz: 12,
-      }
-    ),
-  ].join('');
+  // Single Heading1 paragraph with line break so Navigation Pane & Word TOC display "BAB I PENDAHULUAN" on one line.
+  return wPara(
+    `${wRun(babNum, { bold: true, size: 48, color: BAB_ACCENT_HEX })}<w:r><w:br/></w:r>${wRun(
+      babTitle,
+      { bold: true, size: 48, color: BAB_ACCENT_HEX }
+    )}`,
+    {
+      styleId: 'Heading1',
+      outlineLvl: 0,
+      align: 'left',
+      pageBreakBefore,
+      keepNext: true,
+      spaceBefore: 0,
+      spaceAfter: 240,
+      line: 260,
+      bottomBorderColor: BAB_ACCENT_HEX,
+      bottomBorderSz: 12,
+      bookmark,
+    }
+  );
 }
 
 function wSubHeading(
   letterWithDot: string,
   titleText: string,
-  spaceBefore = 0
+  spaceBefore = 0,
+  bookmark?: { id: number; name: string }
 ): string {
   return wPara(
     `${wRun(letterWithDot, { bold: true, size: 24 })}${wTab(24)}${wRun(
@@ -298,6 +394,8 @@ function wSubHeading(
       { bold: true, size: 24 }
     )}`,
     {
+      styleId: 'Heading2',
+      outlineLvl: 1,
       align: 'left',
       keepNext: true,
       indentLeft: SUB_INDENT_LEFT,
@@ -306,6 +404,7 @@ function wSubHeading(
       spaceBefore,
       spaceAfter: 80,
       line: 360,
+      bookmark,
     }
   );
 }
@@ -375,30 +474,39 @@ function wFormulaBox(
 function wTocEntry(
   item: LkjTocItem
 ): string {
+  const pageXml = item.tocTarget
+    ? wPageRefField(tocBookmarkName(item.tocTarget), item.page, {
+        bold: Boolean(item.isMain && !item.prefix),
+        size: 24,
+      })
+    : wRun(item.page, { bold: Boolean(item.isMain && !item.prefix), size: 24 });
+
   if (item.prefix) {
-    // Hanging indent keeps wrapped title lines aligned under the title start, with dot leader on the last line.
-    const hangW = 1200;
-    return wPara(
-      `${wRun(item.prefix, { size: 24 })}${wTab(24)}${wRun(
-        `${item.title} `,
-        { size: 24 }
-      )}${wTab(24)}${wRun(item.page, { size: 24 })}`,
+    // Use a 2-column borderless table so the dot leader NEVER appears between prefix ("Gambar 1. 1") and title.
+    const colPrefix = 1520;
+    const colBody = USABLE_W - colPrefix;
+    const noBorders =
+      '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>';
+    const zeroMar =
+      '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>';
+    return `<w:tbl><w:tblPr><w:tblW w:w="${USABLE_W}" w:type="dxa"/>${noBorders}${zeroMar}</w:tblPr><w:tblGrid><w:gridCol w:w="${colPrefix}"/><w:gridCol w:w="${colBody}"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${colPrefix}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${wPara(
+      wRun(item.prefix, { size: 24 }),
+      { align: 'left', spaceAfter: 0, line: 340 }
+    )}</w:tc><w:tc><w:tcPr><w:tcW w:w="${colBody}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${wPara(
+      `${wRun(`${item.title} `, { size: 24 })}${wTab(24)}${pageXml}`,
       {
         align: 'left',
-        indentLeft: hangW,
-        hanging: hangW,
-        tabLeftPos: hangW,
-        tabRightDotPos: USABLE_W,
-        spaceAfter: 80,
-        line: 360,
+        tabRightDotPos: colBody,
+        spaceAfter: 0,
+        line: 340,
       }
-    );
+    )}</w:tc></w:tr></w:tbl>`;
   }
 
   return wPara(
     `${wRun(`${item.title} `, { bold: item.isMain, size: 24 })}${wTab(
       24
-    )}${wRun(item.page, { bold: item.isMain, size: 24 })}`,
+    )}${pageXml}`,
     {
       align: 'left',
       indentLeft: item.isMain ? 0 : 426,
@@ -635,6 +743,7 @@ function buildFooterXml(
 export interface LkjDocxAssets {
   coverLinesPngBytes?: Uint8Array | null;
   strukturPngBytes?: Uint8Array | null;
+  tocPageOverrides?: Record<string, string>;
 }
 
 export interface LkjTocItem {
@@ -645,7 +754,10 @@ export interface LkjTocItem {
   tocTarget?: string;
 }
 
-export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
+export function buildLkjFrontMatterLists(
+  model: DokumenLkjModel,
+  pageOverrides?: Record<string, string>
+): {
   daftarIsi: LkjTocItem[];
   daftarTabel: LkjTocItem[];
   daftarGambar: LkjTocItem[];
@@ -655,28 +767,75 @@ export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
     ? 'A. Tugas Pokok dan Fungsi Jabatan'
     : 'A. Tugas Pokok';
   const pkLabel = model.pkPhrase;
+  const pg = (target: string, fallback: string) =>
+    (pageOverrides && pageOverrides[target]) || fallback;
 
   const daftarIsi: LkjTocItem[] = [
-    { title: 'KATA PENGANTAR', page: 'i', isMain: true },
-    { title: 'DAFTAR ISI', page: 'ii', isMain: true },
-    { title: 'DAFTAR TABEL', page: 'iii', isMain: true },
-    { title: 'DAFTAR GAMBAR', page: 'iv', isMain: true },
-    { title: 'BAB I PENDAHULUAN', page: '1', isMain: true, tocTarget: 'bab1' },
-    { title: bab1SubA, page: '1', isMain: false, tocTarget: 'bab1-a' },
-    { title: 'B. Struktur Jabatan', page: '1', isMain: false, tocTarget: 'bab1-b' },
+    {
+      title: 'KATA PENGANTAR',
+      page: pg('kata-pengantar', 'i'),
+      isMain: true,
+      tocTarget: 'kata-pengantar',
+    },
+    {
+      title: 'DAFTAR ISI',
+      page: pg('daftar-isi', 'ii'),
+      isMain: true,
+      tocTarget: 'daftar-isi',
+    },
+    {
+      title: 'DAFTAR TABEL',
+      page: pg('daftar-tabel', 'iii'),
+      isMain: true,
+      tocTarget: 'daftar-tabel',
+    },
+    {
+      title: 'DAFTAR GAMBAR',
+      page: pg('daftar-gambar', 'iv'),
+      isMain: true,
+      tocTarget: 'daftar-gambar',
+    },
+    {
+      title: 'BAB I PENDAHULUAN',
+      page: pg('bab1', '1'),
+      isMain: true,
+      tocTarget: 'bab1',
+    },
+    {
+      title: bab1SubA,
+      page: pg('bab1-a', '1'),
+      isMain: false,
+      tocTarget: 'bab1-a',
+    },
+    {
+      title: 'B. Struktur Jabatan',
+      page: pg('bab1-b', '1'),
+      isMain: false,
+      tocTarget: 'bab1-b',
+    },
     {
       title: 'BAB II AKUNTABILITAS KINERJA JABATAN',
-      page: '2',
+      page: pg('bab2', '2'),
       isMain: true,
       tocTarget: 'bab2',
     },
-    { title: `A. ${pkLabel}`, page: '2', isMain: false, tocTarget: 'bab2-a' },
-    { title: 'B. Capaian Kinerja', page: '3', isMain: false, tocTarget: 'bab2-b' },
+    {
+      title: `A. ${pkLabel}`,
+      page: pg('bab2-a', '2'),
+      isMain: false,
+      tocTarget: 'bab2-a',
+    },
+    {
+      title: 'B. Capaian Kinerja',
+      page: pg('bab2-b', '3'),
+      isMain: false,
+      tocTarget: 'bab2-b',
+    },
     ...(model.isStruktural
       ? [
           {
             title: 'C. Capaian Anggaran',
-            page: '4',
+            page: pg('bab2-c', '4'),
             isMain: false,
             tocTarget: 'bab2-c',
           },
@@ -684,19 +843,19 @@ export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
       : []),
     {
       title: 'BAB III PENUTUP',
-      page: model.isStruktural ? '5' : '4',
+      page: pg('bab3', model.isStruktural ? '5' : '4'),
       isMain: true,
       tocTarget: 'bab3',
     },
     {
       title: 'A. Kesimpulan',
-      page: model.isStruktural ? '5' : '4',
+      page: pg('bab3-a', model.isStruktural ? '5' : '4'),
       isMain: false,
       tocTarget: 'bab3-a',
     },
     {
       title: 'B. Rekomendasi',
-      page: model.isStruktural ? '5' : '4',
+      page: pg('bab3-b', model.isStruktural ? '5' : '4'),
       isMain: false,
       tocTarget: 'bab3-b',
     },
@@ -706,19 +865,19 @@ export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
     {
       prefix: 'Tabel 2. 1',
       title: `${pkLabel} ${jabTitle} Tahun ${model.year}`,
-      page: '2',
+      page: pg('tbl-2-1', '2'),
       tocTarget: 'tbl-2-1',
     },
     {
       prefix: 'Tabel 2. 2',
       title: 'Pengukuran dengan Skala Ordinal',
-      page: '3',
+      page: pg('tbl-2-2', '3'),
       tocTarget: 'tbl-2-2',
     },
     {
       prefix: 'Tabel 2. 3',
       title: `Pengukuran Kinerja ${jabTitle} ${model.periodeLabel} Tahun ${model.year}`,
-      page: '3',
+      page: pg('tbl-2-3', '3'),
       tocTarget: 'tbl-2-3',
     },
     ...(model.isStruktural
@@ -726,7 +885,7 @@ export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
           {
             prefix: 'Tabel 2. 4',
             title: `Pagu Anggaran dan Realisasi Belanja Langsung Tahun Anggaran ${model.year}`,
-            page: '4',
+            page: pg('tbl-2-4', '4'),
             tocTarget: 'tbl-2-4',
           },
         ]
@@ -737,7 +896,7 @@ export function buildLkjFrontMatterLists(model: DokumenLkjModel): {
     {
       prefix: 'Gambar 1. 1',
       title: `Struktur Organisasi Jabatan ${jabTitle}`,
-      page: '1',
+      page: pg('gbr-1-1', '1'),
       tocTarget: 'gbr-1-1',
     },
   ];
@@ -766,8 +925,15 @@ export function generateDokumenLkjDocxBytes(
   const bab1TitleOnly = model.isStruktural
     ? 'Tugas Pokok dan Fungsi Jabatan'
     : 'Tugas Pokok';
-  const { daftarIsi, daftarTabel, daftarGambar } =
-    buildLkjFrontMatterLists(model);
+  const { daftarIsi, daftarTabel, daftarGambar } = buildLkjFrontMatterLists(
+    model,
+    assets?.tocPageOverrides
+  );
+  let nextBookmarkId = 1;
+  const mkBm = (tocTarget: string) => ({
+    id: nextBookmarkId++,
+    name: tocBookmarkName(tocTarget),
+  });
 
   // Keep footer at 567 dxa (1.0 cm) from paper bottom inside the 3.0 cm bottom margin.
   const pgSzMarXml = `<w:pgSz w:w="${PG_W}" w:h="${PG_H}" w:code="9"/><w:pgMar w:top="${MAR_TB}" w:right="${MAR_LR}" w:bottom="${MAR_TB}" w:left="${MAR_LR}" w:header="709" w:footer="567" w:gutter="0"/>`;
@@ -776,59 +942,82 @@ export function generateDokumenLkjDocxBytes(
   const sectBodyXml = `<w:sectPr><w:footerReference w:type="default" r:id="rIdFooterArabic"/>${pgSzMarXml}<w:pgNumType w:fmt="decimal" w:start="1"/></w:sectPr>`;
 
   const [coverLineOpd, coverLineKota, coverLineTahun] = model.coverBottomLines;
+  const coverNoBorders =
+    '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>';
+  const coverZeroMar =
+    '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>';
   const coverXml = [
-    wPara(
-      wRun(
-        model.periode === 'tahunan'
-          ? `LAPORAN KINERJA TAHUN ${model.year}`
-          : `LAPORAN KINERJA ${model.periodeUpperTitle} TAHUN ${model.year}`,
-        { bold: true, size: 28 }
+    `<w:tbl><w:tblPr><w:tblW w:w="${USABLE_W}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${coverNoBorders}${coverZeroMar}</w:tblPr><w:tblGrid><w:gridCol w:w="${USABLE_W}"/></w:tblGrid>`,
+    // Row 1: Top Title
+    `<w:tr><w:trPr><w:trHeight w:val="1800" w:hRule="atLeast"/><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${USABLE_W}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${[
+      wPara(
+        wRun(
+          model.periode === 'tahunan'
+            ? `LAPORAN KINERJA TAHUN ${model.year}`
+            : `LAPORAN KINERJA ${model.periodeUpperTitle} TAHUN ${model.year}`,
+          { bold: true, size: 28 }
+        ),
+        { align: 'center', spaceBefore: 0, spaceAfter: 160, line: 280 }
       ),
-      { align: 'center', spaceBefore: 160, spaceAfter: 180, line: 280 }
-    ),
-    wPara(wRun(jabTitle.toUpperCase(), { bold: true, size: 28 }), {
-      align: 'center',
-      spaceAfter: 720,
-      line: 280,
-    }),
-    hasCoverLines
-      ? wPara(
-          wDrawing('rIdCoverLines', 1, 'Garis Cover LKj', 780000, 3705000),
-          {
-            align: 'center',
-            spaceBefore: 220,
-            spaceAfter: 900,
-            line: 240,
-          }
-        )
-      : wPara('', { spaceBefore: 2400, spaceAfter: 2400, line: 240 }),
-    // 11pt (sz=22) keeps the 54-char OPD name on one single line across A4 margins.
-    wPara(wRun(coverLineOpd, { bold: true, size: 22 }), {
-      align: 'center',
-      spaceBefore: 360,
-      spaceAfter: 180,
-      line: 260,
-    }),
-    wPara(wRun(coverLineKota, { bold: true, size: 24 }), {
-      align: 'center',
-      spaceBefore: 0,
-      spaceAfter: 180,
-      line: 260,
-    }),
-    wPara(wRun(coverLineTahun, { bold: true, size: 24 }), {
-      align: 'center',
+      wPara(wRun(jabTitle.toUpperCase(), { bold: true, size: 28 }), {
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 0,
+        line: 280,
+      }),
+    ].join('')}</w:tc></w:tr>`,
+    // Row 2: Centered 3 Vertical Lines (matches PDF 115mm height)
+    `<w:tr><w:trPr><w:trHeight w:val="9200" w:hRule="atLeast"/><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${USABLE_W}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${
+      hasCoverLines
+        ? wPara(
+            wDrawing('rIdCoverLines', 1, 'Garis Cover LKj', 870000, 4140000),
+            {
+              align: 'center',
+              spaceBefore: 0,
+              spaceAfter: 0,
+              line: 240,
+            }
+          )
+        : wPara('', { spaceBefore: 0, spaceAfter: 0, line: 240 })
+    }</w:tc></w:tr>`,
+    // Row 3: Bottom 3 Lines anchored at bottom margin
+    `<w:tr><w:trPr><w:trHeight w:val="1800" w:hRule="atLeast"/><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${USABLE_W}" w:type="dxa"/><w:vAlign w:val="bottom"/></w:tcPr>${[
+      // 11pt (sz=22) keeps the 54-char OPD name on one single line across A4 margins.
+      wPara(wRun(coverLineOpd, { bold: true, size: 22 }), {
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 160,
+        line: 260,
+      }),
+      wPara(wRun(coverLineKota, { bold: true, size: 24 }), {
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 160,
+        line: 260,
+      }),
+      wPara(wRun(coverLineTahun, { bold: true, size: 24 }), {
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 0,
+        line: 260,
+      }),
+    ].join('')}</w:tc></w:tr></w:tbl>`,
+    wPara('', {
       spaceBefore: 0,
       spaceAfter: 0,
-      line: 260,
+      line: 20,
       sectPrXml: sectCoverXml,
     }),
   ].join('');
 
   const kataPengantarXml = [
     wPara(wRun('KATA PENGANTAR', { bold: true, size: 32 }), {
+      styleId: 'Heading1',
+      outlineLvl: 0,
       align: 'center',
       spaceAfter: 240,
       line: 280,
+      bookmark: mkBm('kata-pengantar'),
     }),
     wBodyPara(
       wRun(
@@ -847,37 +1036,55 @@ export function generateDokumenLkjDocxBytes(
     buildAlignedTwoColSigDocx(model, W, false),
   ].join('');
 
-  // Halaman ii: DAFTAR ISI
+  // Halaman ii: DAFTAR ISI (Word native TOC field based on Heading 1-2)
   const daftarIsiXml = [
     wPara(wRun('DAFTAR ISI', { bold: true, size: 32 }), {
+      styleId: 'Heading1',
+      outlineLvl: 0,
       align: 'center',
       pageBreakBefore: true,
       spaceAfter: 260,
       line: 280,
+      bookmark: mkBm('daftar-isi'),
     }),
-    ...daftarIsi.map((item) => wTocEntry(item)),
+    wTocFieldBlock(
+      'TOC \\o "1-2" \\h \\z \\u',
+      daftarIsi.map((item) => wTocEntry(item)).join('')
+    ),
   ].join('');
 
-  // Halaman iii: DAFTAR TABEL
+  // Halaman iii: DAFTAR TABEL (Word native TOC field based on Tabel caption sequence)
   const daftarTabelXml = [
     wPara(wRun('DAFTAR TABEL', { bold: true, size: 32 }), {
+      styleId: 'Heading1',
+      outlineLvl: 0,
       align: 'center',
       pageBreakBefore: true,
       spaceAfter: 260,
       line: 280,
+      bookmark: mkBm('daftar-tabel'),
     }),
-    ...daftarTabel.map((item) => wTocEntry(item)),
+    wTocFieldBlock(
+      'TOC \\h \\z \\c "Tabel"',
+      daftarTabel.map((item) => wTocEntry(item)).join('')
+    ),
   ].join('');
 
-  // Halaman iv: DAFTAR GAMBAR (diakhiri section break menuju Section 3 nomor Arab 1)
+  // Halaman iv: DAFTAR GAMBAR (Word native TOC field based on Gambar caption sequence)
   const daftarGambarXml = [
     wPara(wRun('DAFTAR GAMBAR', { bold: true, size: 32 }), {
+      styleId: 'Heading1',
+      outlineLvl: 0,
       align: 'center',
       pageBreakBefore: true,
       spaceAfter: 260,
       line: 280,
+      bookmark: mkBm('daftar-gambar'),
     }),
-    ...daftarGambar.map((item) => wTocEntry(item)),
+    wTocFieldBlock(
+      'TOC \\h \\z \\c "Gambar"',
+      daftarGambar.map((item) => wTocEntry(item)).join('')
+    ),
     wPara('', { spaceAfter: 0, line: 240, sectPrXml: sectFrontXml }),
   ].join('');
 
@@ -895,10 +1102,10 @@ export function generateDokumenLkjDocxBytes(
     .join('');
 
   const bab1Xml = [
-    wBabHeading('BAB I', 'PENDAHULUAN', false),
-    wSubHeading('A.', bab1TitleOnly),
+    wBabHeading('BAB I', 'PENDAHULUAN', false, mkBm('bab1')),
+    wSubHeading('A.', bab1TitleOnly, 0, mkBm('bab1-a')),
     tupoksiParas,
-    wSubHeading('B.', 'Struktur Jabatan', 180),
+    wSubHeading('B.', 'Struktur Jabatan', 180, mkBm('bab1-b')),
     wBodyPara(
       wRun(
         `Struktur organisasi jabatan ${jabTitle}, sebagaimana Gambar 1.1 di bawah ini:`,
@@ -906,13 +1113,10 @@ export function generateDokumenLkjDocxBytes(
       ),
       { spaceAfter: 120 }
     ),
-    wPara(
-      wRun(`Gambar 1. 1 Struktur Organisasi Jabatan ${jabTitle}`, {
-        bold: true,
-        size: 22,
-      }),
-      { align: 'center', keepNext: true, spaceAfter: 120, line: 280 }
-    ),
+    wCaptionPara('Gambar', 1, 1, `Struktur Organisasi Jabatan ${jabTitle}`, {
+      spaceAfter: 120,
+      bookmark: mkBm('gbr-1-1'),
+    }),
     hasStruktur
       ? wPara(
           wDrawing('rIdStruktur', 2, 'Struktur Organisasi Jabatan', imgW, imgH),
@@ -1208,7 +1412,7 @@ export function generateDokumenLkjDocxBytes(
           )}.`;
 
     subBabCXml = [
-      wSubHeading('C.', 'Capaian Anggaran', 220),
+      wSubHeading('C.', 'Capaian Anggaran', 220, mkBm('bab2-c')),
       wBodyPara(
         wRun(
           'Dalam rangka mencapai tujuan dan sasaran organisasi telah didukung dengan program dan kegiatan dalam APBD. Realisasi anggaran program dan kegiatan sebagai berikut:',
@@ -1216,12 +1420,12 @@ export function generateDokumenLkjDocxBytes(
         ),
         { spaceAfter: 120 }
       ),
-      wPara(
-        wRun(
-          `Tabel 2. 4 Pagu Anggaran dan Realisasi Belanja Langsung Tahun Anggaran ${model.year}`,
-          { bold: true, size: 22 }
-        ),
-        { align: 'center', keepNext: true, spaceAfter: 80, line: 280 }
+      wCaptionPara(
+        'Tabel',
+        2,
+        4,
+        `Pagu Anggaran dan Realisasi Belanja Langsung Tahun Anggaran ${model.year}`,
+        { spaceAfter: 80, bookmark: mkBm('tbl-2-4') }
       ),
       table24Xml,
       wBodyPara(
@@ -1286,8 +1490,8 @@ export function generateDokumenLkjDocxBytes(
     : '';
 
   const bab2Xml = [
-    wBabHeading('BAB II', 'AKUNTABILITAS KINERJA JABATAN', true),
-    wSubHeading('A.', pkLabel),
+    wBabHeading('BAB II', 'AKUNTABILITAS KINERJA JABATAN', true, mkBm('bab2')),
+    wSubHeading('A.', pkLabel, 0, mkBm('bab2-a')),
     wBodyPara(
       wRun(
         `${pkSentenceStart} merupakan dokumen yang berisikan penugasan dari pimpinan instansi yang lebih tinggi kepada pimpinan instansi yang lebih rendah untuk melaksanakan program/kegiatan dan sub kegiatan yang disertai dengan indikator kinerja. Melalui ${pkLabel.toLowerCase()}, terwujudlah komitmen penerima amanah dan kesepakatan antara penerima dan pemberi amanah atas kinerja terukur tertentu berdasarkan tugas, fungsi, dan wewenang serta sumber daya yang tersedia.`,
@@ -1302,15 +1506,12 @@ export function generateDokumenLkjDocxBytes(
       ),
       { spaceAfter: 120 }
     ),
-    wPara(
-      wRun(`Tabel 2. 1 ${pkLabel} ${jabTitle} Tahun ${model.year}`, {
-        bold: true,
-        size: 22,
-      }),
-      { align: 'center', keepNext: true, spaceAfter: 80, line: 280 }
-    ),
+    wCaptionPara('Tabel', 2, 1, `${pkLabel} ${jabTitle} Tahun ${model.year}`, {
+      spaceAfter: 80,
+      bookmark: mkBm('tbl-2-1'),
+    }),
     table21Xml,
-    wSubHeading('B.', 'Capaian Kinerja', 240),
+    wSubHeading('B.', 'Capaian Kinerja', 240, mkBm('bab2-b')),
     wBodyPara(
       wRun(
         'Pengukuran capaian kinerja dilakukan dengan cara membandingkan antara target dengan realisasi indikator kinerja kegiatan.',
@@ -1345,13 +1546,10 @@ export function generateDokumenLkjDocxBytes(
       ),
       { spaceAfter: 100 }
     ),
-    wPara(
-      wRun('Tabel 2. 2 Pengukuran dengan Skala Ordinal', {
-        bold: true,
-        size: 22,
-      }),
-      { align: 'center', keepNext: true, spaceAfter: 80, line: 280 }
-    ),
+    wCaptionPara('Tabel', 2, 2, 'Pengukuran dengan Skala Ordinal', {
+      spaceAfter: 80,
+      bookmark: mkBm('tbl-2-2'),
+    }),
     table22Xml,
     wBodyPara(
       wRun(
@@ -1360,12 +1558,12 @@ export function generateDokumenLkjDocxBytes(
       ),
       { spaceBefore: 180, spaceAfter: 100 }
     ),
-    wPara(
-      wRun(
-        `Tabel 2. 3 Pengukuran Kinerja ${jabTitle} ${model.periodeLabel} Tahun ${model.year}`,
-        { bold: true, size: 22 }
-      ),
-      { align: 'center', keepNext: true, spaceAfter: 80, line: 280 }
+    wCaptionPara(
+      'Tabel',
+      2,
+      3,
+      `Pengukuran Kinerja ${jabTitle} ${model.periodeLabel} Tahun ${model.year}`,
+      { spaceAfter: 80, bookmark: mkBm('tbl-2-3') }
     ),
     table23Xml,
     wBodyPara(
@@ -1418,8 +1616,8 @@ export function generateDokumenLkjDocxBytes(
   ].join('');
 
   const bab3Xml = [
-    wBabHeading('BAB III', 'PENUTUP', true),
-    wSubHeading('A.', 'Kesimpulan'),
+    wBabHeading('BAB III', 'PENUTUP', true, mkBm('bab3')),
+    wSubHeading('A.', 'Kesimpulan', 0, mkBm('bab3-a')),
     wBodyPara(
       wRun(
         model.kinerjaBelumDapatDihitung
@@ -1442,7 +1640,7 @@ export function generateDokumenLkjDocxBytes(
       ),
       { spaceAfter: 180 }
     ),
-    wSubHeading('B.', 'Rekomendasi'),
+    wSubHeading('B.', 'Rekomendasi', 0, mkBm('bab3-b')),
     wBodyPara(
       wRun(
         `Berdasarkan kesimpulan di atas, maka yang dapat direkomendasikan untuk perbaikan perencanaan kinerja ${jabTitle} ${model.periodeLabel} Tahun ${model.year} adalah sebagai berikut:`,
@@ -1473,12 +1671,90 @@ export function generateDokumenLkjDocxBytes(
   const footerRomanXml = buildFooterXml(model, 'i');
   const footerArabicXml = buildFooterXml(model, '1');
 
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>
+        <w:sz w:val="24"/>
+        <w:szCs w:val="24"/>
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr>
+        <w:spacing w:after="100" w:line="360" w:lineRule="auto"/>
+      </w:pPr>
+    </w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:qFormat/>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
+    <w:qFormat/>
+    <w:pPr>
+      <w:keepNext/>
+      <w:outlineLvl w:val="0"/>
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>
+      <w:b/>
+      <w:bCs/>
+      <w:sz w:val="32"/>
+      <w:szCs w:val="32"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
+    <w:qFormat/>
+    <w:pPr>
+      <w:keepNext/>
+      <w:outlineLvl w:val="1"/>
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>
+      <w:b/>
+      <w:bCs/>
+      <w:sz w:val="24"/>
+      <w:szCs w:val="24"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Caption">
+    <w:name w:val="caption"/>
+    <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
+    <w:qFormat/>
+    <w:pPr>
+      <w:keepNext/>
+      <w:jc w:val="center"/>
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="${FONT_NAME}" w:hAnsi="${FONT_NAME}" w:cs="${FONT_NAME}"/>
+      <w:b/>
+      <w:bCs/>
+      <w:sz w:val="22"/>
+      <w:szCs w:val="22"/>
+    </w:rPr>
+  </w:style>
+</w:styles>`;
+
+  const settingsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>`;
+
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
   <Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>`;
@@ -1489,6 +1765,8 @@ export function generateDokumenLkjDocxBytes(
 </Relationships>`;
 
   const docRelParts: string[] = [
+    '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
+    '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>',
     '<Relationship Id="rIdFooterRoman" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
     '<Relationship Id="rIdFooterArabic" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>',
   ];
@@ -1513,6 +1791,8 @@ export function generateDokumenLkjDocxBytes(
     { name: '_rels/.rels', data: encoder.encode(rootRelsXml) },
     { name: 'word/_rels/document.xml.rels', data: encoder.encode(docRelsXml) },
     { name: 'word/document.xml', data: encoder.encode(documentXml) },
+    { name: 'word/styles.xml', data: encoder.encode(stylesXml) },
+    { name: 'word/settings.xml', data: encoder.encode(settingsXml) },
     { name: 'word/footer1.xml', data: encoder.encode(footerRomanXml) },
     { name: 'word/footer2.xml', data: encoder.encode(footerArabicXml) },
   ];
@@ -1577,7 +1857,8 @@ async function rasterizeSvgToPngBytes(
 }
 
 export async function downloadDokumenLkjDocx(
-  model: DokumenLkjModel
+  model: DokumenLkjModel,
+  tocPageOverrides?: Record<string, string>
 ): Promise<void> {
   const coverLines = renderCoverLinesSvg();
   const [coverLinesPngBytes, strukturPngBytes] = await Promise.all([
@@ -1592,6 +1873,7 @@ export async function downloadDokumenLkjDocx(
   const bytes = generateDokumenLkjDocxBytes(model, {
     coverLinesPngBytes,
     strukturPngBytes,
+    tocPageOverrides,
   });
 
   const blob = new Blob([bytes as BlobPart], {
@@ -1613,7 +1895,11 @@ export async function downloadDokumenLkjDocx(
 }
 
 // Opens an A4 Portrait print/PDF view with discrete 297mm sheets so every page pins its footer to the bottom edge.
-export function printDokumenLkjPdf(model: DokumenLkjModel): void {
+export function buildDokumenLkjHtmlDocument(
+  model: DokumenLkjModel,
+  opts?: { previewMode?: boolean }
+): string {
+  const isPreview = Boolean(opts?.previewMode);
   const coverLinesSvg = renderCoverLinesSvg().svg;
   const jabTitle = model.pihakPertama.jabatan;
   const pkLabel = model.pkPhrase;
@@ -1958,7 +2244,11 @@ export function printDokumenLkjPdf(model: DokumenLkjModel): void {
     .doc-footer { flex-shrink: 0; display: flex; align-items: stretch; margin-top: 10mm; font-size: 9pt; }
     .ftr-num { width: 42px; background: #943634; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 4px 6px; }
     .ftr-text { flex: 1; border-top: 1px solid #52525b; padding: 4px 8px; }
-    @media screen { body { background: #d6d3d1; padding: 16px 0; } .a4-sheet { margin: 0 auto 16px auto; box-shadow: 0 4px 20px rgba(0,0,0,0.12); } }
+    @media screen { body { background: ${
+      isPreview ? 'transparent' : '#d6d3d1'
+    }; padding: ${
+      isPreview ? '0' : '16px 0'
+    }; } .a4-sheet { margin: 0 auto 20px auto; box-shadow: 0 4px 18px rgba(0,0,0,0.14); border: 1px solid #d4d4d8; } .a4-sheet:last-child { margin-bottom: 0; } }
     @media print { body { background: #fff; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .a4-sheet { margin: 0; box-shadow: none; } }
   </style>
 </head>
@@ -1980,24 +2270,24 @@ export function printDokumenLkjPdf(model: DokumenLkjModel): void {
 
   <div id="flow-source" style="display:none;">
     <div class="flow-chapter" data-num-style="roman">
-      <h2 class="front-title keep-next">KATA PENGANTAR</h2>
+      <h2 class="front-title keep-next" data-toc-id="kata-pengantar">KATA PENGANTAR</h2>
       <p class="para-front">Puji syukur kami panjatkan ke hadirat Allah SWT karena atas limpahan rahmat dan karunia-Nya maka Laporan Kinerja (LKj) ${htmlEscape(jabTitle)} ${htmlEscape(model.periodeLabel)} Tahun ${model.year} dapat diselesaikan tepat waktu. Laporan Kinerja (LKj) sebagai bagian dari Sistem Akuntabilitas Kinerja Instansi Pemerintah (SAKIP) merupakan salah satu cara untuk mewujudkan tata kepemerintahan yang baik (good governance), mendorong peningkatan pelayanan publik dan mencegah praktik Korupsi, Kolusi, dan Nepotisme (KKN). Hal ini sekaligus bentuk laporan akuntabilitas kepada masyarakat umumnya dan Aparatur Sipil Negara pada khususnya bahwa ${htmlEscape(jabTitle)} mempunyai komitmen dan tekad yang kuat untuk melaksanakan kinerja organisasi yang berorientasi pada hasil yang berupa output maupun outcomes.</p>
       <p class="para-front">Di sisi yang lain laporan ini juga disusun untuk memberikan gambaran tentang tingkat keberhasilan capaian kinerja secara berkala dalam pelaksanaan tugas pokok, fungsi, dan kewenangan di dalam pengelolaan manajemen kinerja sebagai bentuk pertanggungjawaban kinerja. Sebagai media akuntabilitas kinerja, melalui laporan ini dapat diketahui tingkat efektivitas dan efisiensi kinerja ${htmlEscape(jabTitle)} melalui pelaksanaan tugas dengan mendasarkan pada ${htmlEscape(pkLabel)} Tahun ${model.year} yang telah ditetapkan.</p>
       ${renderAlignedSigHtml(false)}
     </div>
 
     <div class="flow-chapter" data-num-style="roman">
-      <h2 class="front-title keep-next">DAFTAR ISI</h2>
+      <h2 class="front-title keep-next" data-toc-id="daftar-isi">DAFTAR ISI</h2>
       ${renderTocHtml(daftarIsi)}
     </div>
 
     <div class="flow-chapter" data-num-style="roman">
-      <h2 class="front-title keep-next">DAFTAR TABEL</h2>
+      <h2 class="front-title keep-next" data-toc-id="daftar-tabel">DAFTAR TABEL</h2>
       ${renderTocHtml(daftarTabel)}
     </div>
 
     <div class="flow-chapter" data-num-style="roman">
-      <h2 class="front-title keep-next">DAFTAR GAMBAR</h2>
+      <h2 class="front-title keep-next" data-toc-id="daftar-gambar">DAFTAR GAMBAR</h2>
       ${renderTocHtml(daftarGambar)}
     </div>
 
@@ -2100,7 +2390,7 @@ export function printDokumenLkjPdf(model: DokumenLkjModel): void {
       var root = document.getElementById('pages-root');
       var source = document.getElementById('flow-source');
       var footerHtml = ${JSON.stringify(footerTextHtml)};
-      var romans = ['i','ii','iii','iv','v','vi','vii','viii','ix','x'];
+      var romans = ['i','ii','iii','iv','v','vi','vii','viii','ix','x','xi','xii','xiii','xiv','xv'];
       var romanCount = 0;
       var arabicCount = 0;
       var tocMap = {};
@@ -2243,16 +2533,36 @@ export function printDokumenLkjPdf(model: DokumenLkjModel): void {
 
       source.parentNode.removeChild(source);
 
+      // Remove any trailing empty sheet so preview/PDF never ends with a blank page.
+      while (root.lastElementChild) {
+        var lastSheet = root.lastElementChild;
+        if (lastSheet.classList && lastSheet.classList.contains('cover-sheet')) break;
+        var lastBody = lastSheet.querySelector('.sheet-body');
+        var hasContent = lastBody && (
+          lastBody.querySelectorAll('table, svg, img').length > 0 ||
+          (lastBody.textContent || '').trim().length > 0
+        );
+        if (hasContent) break;
+        root.removeChild(lastSheet);
+      }
+
       var refs = root.querySelectorAll('[data-toc-ref]');
       for (var r = 0; r < refs.length; r++) {
         var key = refs[r].getAttribute('data-toc-ref');
         if (key && tocMap[key]) refs[r].textContent = tocMap[key];
       }
+      window.__lkjTocMap = tocMap;
+      window.__lkjPageCount = root.querySelectorAll('.a4-sheet').length;
     })();
   </script>
 </body>
 </html>`;
 
+  return html;
+}
+
+export function printDokumenLkjPdf(model: DokumenLkjModel): void {
+  const html = buildDokumenLkjHtmlDocument(model, { previewMode: false });
   const win = window.open('', '_blank', 'width=1024,height=780');
   if (!win) return;
   win.document.open();

@@ -31,6 +31,7 @@ import {
   GripVertical,
   Type,
   Clock,
+  Edit3,
 } from 'lucide-react';
 import {
   MasterBidang,
@@ -249,9 +250,6 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   const [pohonDisplayMode, setPohonDisplayMode] = useState<'tree' | 'list'>(
     'tree'
   );
-  const [listFilter, setListFilter] = useState<
-    'all' | 'belum_renaksi' | 'belum_realisasi'
-  >('all');
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>(
     {}
   );
@@ -322,6 +320,8 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   const canEditRenaksiTarget = portalIsEditable && isRenaksiTargetUnlocked;
 
   const [isAddUtOpen, setIsAddUtOpen] = useState<boolean>(false);
+  const [editingUtRecord, setEditingUtRecord] =
+    useState<UraianTugasRecord | null>(null);
   const [utFormMode, setUtFormMode] = useState<UraianTugasPeriodeMode>(
     isPegawaiP3kpw ? 'p3kpw' : 'reguler'
   );
@@ -616,29 +616,14 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
         ? roundClean(caps.reduce((s, v) => s + v, 0) / caps.length)
         : null;
 
-    const belumRenaksiCount = pohonPribadi.ownedRows.filter(
-      (r) => !r.hasRenaksi
-    ).length;
-    const belumRealCount = pohonPribadi.ownedRows.filter(
-      (r) => r.realTahunan === null
-    ).length;
-
     return {
       pohonCount,
       utCount,
       avgCapaian,
-      belumRenaksiCount,
-      belumRealCount,
     };
   }, [pohonPribadi.ownedRows, allMyUraianTugas, pegawai.nip]);
 
-  const filteredOwnedList = useMemo(() => {
-    return pohonPribadi.ownedRows.filter((row) => {
-      if (listFilter === 'belum_renaksi') return !row.hasRenaksi;
-      if (listFilter === 'belum_realisasi') return row.realTahunan === null;
-      return true;
-    });
-  }, [pohonPribadi.ownedRows, listFilter]);
+  const filteredOwnedList = pohonPribadi.ownedRows;
 
   const isSlotUnlocked = (slot: UraianTugasQuarterSlot): boolean => {
     if (!periodeSettings.tahunRenja[slot.year]) return true;
@@ -1084,8 +1069,30 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     applyUtReorder(reordered);
   };
 
+  const openEditUtModal = (record: UraianTugasRecord) => {
+    if (!canEditRenaksiTarget) return;
+    const isP3 = isP3kpwRecord(record);
+    const p3Periode = isP3 ? getP3kpwPeriodeType(record) : 'jan_sep';
+    setEditingUtRecord(record);
+    setUtFormMode(isP3 ? 'p3kpw' : 'reguler');
+    setUtFormP3kpwPeriode(p3Periode);
+    setUtFormTugas(record.uraianTugas);
+    setUtFormIndikator(record.indikator);
+    setUtFormSatuan(record.satuan || 'Dokumen');
+    setUtFormTipe(record.tipeIndikator);
+    setUtFormTargetTw([
+      String(record.targetTw[0] ?? 0),
+      String(record.targetTw[1] ?? 0),
+      String(record.targetTw[2] ?? 0),
+      String(record.targetTw[3] ?? 0),
+    ]);
+    setUtFormError('');
+    setIsAddUtOpen(true);
+  };
+
   const handleSaveNewPersonalUt = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditRenaksiTarget) return;
     if (!utFormTugas.trim() || !utFormIndikator.trim()) {
       setUtFormError('Uraian tugas dan indikator kinerja wajib diisi.');
       return;
@@ -1107,6 +1114,30 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     const total = isP3
       ? getTargetTotalFromQuarters(utFormTipe, targetTwNum, utFormP3kpwPeriode)
       : getTargetTotalFromQuarters(utFormTipe, targetTwNum);
+
+    if (editingUtRecord) {
+      const updatedRecord: UraianTugasRecord = {
+        ...editingUtRecord,
+        periodeMode: isP3 ? 'p3kpw' : editingUtRecord.periodeMode || 'reguler',
+        p3kpwPeriode: isP3 ? utFormP3kpwPeriode : undefined,
+        uraianTugas: utFormTugas.trim(),
+        indikator: utFormIndikator.trim(),
+        satuan: utFormSatuan.trim() || 'Dokumen',
+        tipeIndikator: utFormTipe,
+        targetTahunan: total,
+        targetTw: targetTwNum,
+        updatedAt: new Date().toISOString(),
+      };
+      onSaveUraianTugas(updatedRecord);
+      setIsAddUtOpen(false);
+      setEditingUtRecord(null);
+      setUtFormTugas('');
+      setUtFormIndikator('');
+      setUtFormError('');
+      showToast('Uraian Tugas berhasil diperbarui.');
+      return;
+    }
+
     const newRecord: UraianTugasRecord = {
       id: `ut-peg-${selectedYear}-${Date.now()}`,
       year: selectedYear,
@@ -1130,6 +1161,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     };
     onSaveUraianTugas(newRecord);
     setIsAddUtOpen(false);
+    setEditingUtRecord(null);
     setUtFormTugas('');
     setUtFormIndikator('');
     setUtFormError('');
@@ -2315,32 +2347,6 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                   Daftar Fokus Input
                 </button>
               </div>
-
-              {pohonDisplayMode === 'list' && (
-                <select
-                  aria-label="Filter status input indikator"
-                  value={listFilter}
-                  onChange={(e) =>
-                    setListFilter(
-                      e.target.value as
-                        | 'all'
-                        | 'belum_renaksi'
-                        | 'belum_realisasi'
-                    )
-                  }
-                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                >
-                  <option value="all">
-                    Semua ({personalStats.pohonCount})
-                  </option>
-                  <option value="belum_renaksi">
-                    Belum Isi Target Renaksi ({personalStats.belumRenaksiCount})
-                  </option>
-                  <option value="belum_realisasi">
-                    Belum Isi Realisasi ({personalStats.belumRealCount})
-                  </option>
-                </select>
-              )}
             </div>
           ) : activePortalTab === 'uraian_tugas' ? (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -2373,30 +2379,36 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={!portalIsEditable}
-                title="Tambah Uraian Tugas Pribadi"
-                onClick={() => {
-                  const defaultP3: P3kpwPeriodeType =
-                    portalP3Filter === 'okt_des' ? 'okt_des' : 'jan_sep';
-                  setUtFormMode(isPegawaiP3kpw ? 'p3kpw' : 'reguler');
-                  setUtFormP3kpwPeriode(defaultP3);
-                  setUtFormTargetTw(
-                    isPegawaiP3kpw
-                      ? defaultP3 === 'okt_des'
-                        ? ['0', '0', '0', '3']
-                        : ['3', '3', '3', '0']
-                      : ['3', '3', '3', '3']
-                  );
-                  setUtFormError('');
-                  setIsAddUtOpen(true);
-                }}
-                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-amber-800 hover:bg-amber-900 text-white transition-colors disabled:opacity-40 ml-auto sm:ml-0"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Tambah</span>
-              </button>
+              {canEditRenaksiTarget && (
+                <button
+                  type="button"
+                  title="Tambah Uraian Tugas Pribadi"
+                  onClick={() => {
+                    const defaultP3: P3kpwPeriodeType =
+                      portalP3Filter === 'okt_des' ? 'okt_des' : 'jan_sep';
+                    setEditingUtRecord(null);
+                    setUtFormMode(isPegawaiP3kpw ? 'p3kpw' : 'reguler');
+                    setUtFormP3kpwPeriode(defaultP3);
+                    setUtFormTugas('');
+                    setUtFormIndikator('');
+                    setUtFormSatuan('Dokumen');
+                    setUtFormTipe('akumulatif');
+                    setUtFormTargetTw(
+                      isPegawaiP3kpw
+                        ? defaultP3 === 'okt_des'
+                          ? ['0', '0', '0', '3']
+                          : ['3', '3', '3', '0']
+                        : ['3', '3', '3', '3']
+                    );
+                    setUtFormError('');
+                    setIsAddUtOpen(true);
+                  }}
+                  className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-amber-800 hover:bg-amber-900 text-white transition-colors ml-auto sm:ml-0"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Tambah</span>
+                </button>
+              )}
             </div>
           ) : null}
         </div>
@@ -2458,6 +2470,8 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                 <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-md mx-auto">
                   {otherUtCount > 0
                     ? `Ditemukan ${otherUtCount} uraian tugas Anda pada tahapan ${otherTahapan}.`
+                    : !canEditRenaksiTarget
+                    ? 'Input Target Renaksi sedang non-aktif sehingga tambah/edit uraian tugas dinonaktifkan.'
                     : isPegawaiP3kpw
                     ? 'Klik Tambah untuk menambahkan uraian tugas P3KPW (JAN - SEP atau OKT - DES).'
                     : 'Klik Tambah untuk menambahkan uraian tugas pribadi di luar Pohon Kinerja.'}
@@ -2603,6 +2617,22 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                       </div>
 
                       <div className="shrink-0 flex items-center gap-1.5">
+                        {canEditRenaksiTarget && (
+                          <button
+                            type="button"
+                            onClick={() => openEditUtModal(record)}
+                            title={
+                              record.jenis === 'tim'
+                                ? 'Edit Uraian Tugas Tim'
+                                : 'Edit Uraian Tugas'
+                            }
+                            aria-label={`Edit ${record.uraianTugas}`}
+                            className="min-h-8 min-w-8 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-stone-100 dark:bg-zinc-800 hover:bg-amber-500/15 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 transition-colors"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span className="hidden sm:inline">Edit</span>
+                          </button>
+                        )}
                         <span
                           className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-extrabold tabular-nums border ${getCapaianTone(
                             metrics.capTahunan
@@ -2806,6 +2836,9 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             bidangList={bidangList}
             pegawaiList={pegawaiList}
             waliKota={waliKota}
+            defaultTanggalIso={
+              periodeSettings.tahunRenja[selectedYear]?.pkDefaultTanggalIso
+            }
             lockedPegawai={pegawai}
           />
         )}
@@ -2827,6 +2860,9 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             bidangList={bidangList}
             pegawaiList={pegawaiList}
             waliKota={waliKota}
+            defaultTanggalIsoByPeriode={
+              periodeSettings.tahunRenja[selectedYear]?.lkjDefaultTanggalIso
+            }
             onSaveLkjNarrative={onSaveLkjNarrative}
             lockedPegawai={pegawai}
           />
@@ -3222,10 +3258,13 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
         </ModalPortal>
       )}
 
-      {/* MODAL 4: TAMBAH URAIAN TUGAS PRIBADI (Esc / X only) */}
-      {isAddUtOpen && (
+      {/* MODAL 4: TAMBAH / EDIT URAIAN TUGAS (Esc / X only) */}
+      {isAddUtOpen && canEditRenaksiTarget && (
         <ModalPortal
-          onClose={() => setIsAddUtOpen(false)}
+          onClose={() => {
+            setIsAddUtOpen(false);
+            setEditingUtRecord(null);
+          }}
           maxWidthClass="max-w-xl"
           ariaLabelledBy="pegawai-add-ut-title"
         >
@@ -3235,7 +3274,11 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                 id="pegawai-add-ut-title"
                 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100"
               >
-                Tambah Uraian Tugas Pribadi
+                {editingUtRecord
+                  ? editingUtRecord.jenis === 'tim'
+                    ? 'Edit Uraian Tugas Tim'
+                    : 'Edit Uraian Tugas'
+                  : 'Tambah Uraian Tugas Pribadi'}
               </h2>
               <p className="text-xs text-zinc-600 dark:text-zinc-400">
                 {getUraianTugasPeriodeLabel(
@@ -3249,8 +3292,11 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setIsAddUtOpen(false)}
-              aria-label="Tutup modal tambah uraian tugas"
+              onClick={() => {
+                setIsAddUtOpen(false);
+                setEditingUtRecord(null);
+              }}
+              aria-label="Tutup modal uraian tugas"
               className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
             >
               <X className="w-4 h-4" aria-hidden="true" />
@@ -3401,7 +3447,10 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             <div className="pt-2 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setIsAddUtOpen(false)}
+                onClick={() => {
+                  setIsAddUtOpen(false);
+                  setEditingUtRecord(null);
+                }}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
               >
                 Batal
@@ -3410,7 +3459,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
                 type="submit"
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white"
               >
-                Simpan Uraian Tugas
+                {editingUtRecord ? 'Simpan Perubahan' : 'Simpan Uraian Tugas'}
               </button>
             </div>
           </form>

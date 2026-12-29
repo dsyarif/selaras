@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Printer,
@@ -51,7 +51,6 @@ import {
 } from '../utils/uiPreferences';
 import { DEFAULT_WALI_KOTA } from '../utils/masterData';
 import { computeAllRealisasiRows } from '../utils/realisasiData';
-import { formatRupiahPk } from '../utils/dokumenPkData';
 import { nipListIncludes } from '../utils/authSession';
 import {
   getP3kpwPeriodeType,
@@ -63,17 +62,15 @@ import {
   LKJ_PERIODE_META,
   makeLkjRecordKey,
   parseTupoksiBlocks,
-  renderCoverLinesSvg,
   resolveEffectiveLkjNarrative,
-  SKALA_ORDINAL_ROWS,
 } from '../utils/dokumenLkjData';
 import {
-  buildLkjFrontMatterLists,
+  buildDokumenLkjHtmlDocument,
   downloadDokumenLkjDocx,
   printDokumenLkjPdf,
 } from '../utils/dokumenLkjDocx';
 import { SearchablePegawaiSelect } from './SearchablePegawaiSelect';
-import { A4SheetViewport } from './A4SheetViewport';
+import { A4_PORTRAIT_WIDTH_PX } from './A4SheetViewport';
 
 interface DokumenLkjPreviewViewProps {
   selectedYear: number;
@@ -91,6 +88,7 @@ interface DokumenLkjPreviewViewProps {
   bidangList: MasterBidang[];
   pegawaiList: MasterPegawai[];
   waliKota?: MasterWaliKota;
+  defaultTanggalIsoByPeriode?: Partial<Record<LkjPeriodeType, string>>;
   onSaveLkjNarrative: (record: LkjNarrativeRecord) => void;
   lockedPegawai?: MasterPegawai;
 }
@@ -117,6 +115,7 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   bidangList,
   pegawaiList,
   waliKota,
+  defaultTanggalIsoByPeriode,
   onSaveLkjNarrative,
   lockedPegawai,
 }) => {
@@ -144,7 +143,8 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   }, [safeDefaultPeriode, periodeTouched]);
 
   const [tanggalIso, setTanggalIso] = useState<string>(
-    `${selectedYear}-${LKJ_PERIODE_META[safeDefaultPeriode].defaultTanggalSuffix}`
+    defaultTanggalIsoByPeriode?.[safeDefaultPeriode] ||
+      `${selectedYear}-${LKJ_PERIODE_META[safeDefaultPeriode].defaultTanggalSuffix}`
   );
   const [includeAnchor, setIncludeAnchor] = useState<boolean>(true);
   const [anchorPihakPertama, setAnchorPihakPertama] =
@@ -156,6 +156,12 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   const [isDownloadingDocx, setIsDownloadingDocx] = useState<boolean>(false);
   const [zoomMode, setZoomMode] = useState<'fit' | 'actual'>('fit');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const previewHostRef = useRef<HTMLDivElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [previewHostWidth, setPreviewHostWidth] = useState<number>(A4_PORTRAIT_WIDTH_PX);
+  const [iframeHeight, setIframeHeight] = useState<number>(1123 * 6);
+  const [dynamicTocMap, setDynamicTocMap] = useState<Record<string, string>>({});
+  const [dynamicPageCount, setDynamicPageCount] = useState<number>(0);
   const [ttdAlign, setTtdAlign] = useState<SignatureAlignType>(() =>
     loadTtdAlignPreference()
   );
@@ -169,7 +175,6 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   };
 
   const resolvedWaliKota = waliKota || DEFAULT_WALI_KOTA;
-  const coverLinesSvg = useMemo(() => renderCoverLinesSvg().svg, []);
 
   const activePegawai = useMemo(() => {
     if (lockedPegawai) return lockedPegawai;
@@ -268,6 +273,7 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   useEffect(() => {
     setTanggalIso(
       ownNarrative?.tanggalIso ||
+        defaultTanggalIsoByPeriode?.[periode] ||
         `${selectedYear}-${LKJ_PERIODE_META[periode].defaultTanggalSuffix}`
     );
     setDraftTupoksi(
@@ -508,11 +514,69 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
     if (!lkjModel) return;
     setIsDownloadingDocx(true);
     try {
-      await downloadDokumenLkjDocx(lkjModel);
+      await downloadDokumenLkjDocx(lkjModel, dynamicTocMap);
     } finally {
       setIsDownloadingDocx(false);
     }
   };
+
+  const previewHtml = useMemo(
+    () =>
+      lkjModel
+        ? buildDokumenLkjHtmlDocument(lkjModel, { previewMode: true })
+        : '',
+    [lkjModel]
+  );
+
+  useEffect(() => {
+    const el = previewHostRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateWidth = () => {
+      if (previewHostRef.current) {
+        setPreviewHostWidth(previewHostRef.current.clientWidth || A4_PORTRAIT_WIDTH_PX);
+      }
+    };
+    updateWidth();
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen]);
+
+  const handlePreviewIframeLoad = () => {
+    const iframe = previewIframeRef.current;
+    if (!iframe) return;
+    const win = iframe.contentWindow as
+      | (Window & {
+          __lkjTocMap?: Record<string, string>;
+          __lkjPageCount?: number;
+        })
+      | null;
+    const doc = iframe.contentDocument;
+    if (win?.__lkjTocMap) {
+      setDynamicTocMap(win.__lkjTocMap);
+    }
+    if (typeof win?.__lkjPageCount === 'number') {
+      setDynamicPageCount(win.__lkjPageCount);
+    }
+    if (doc) {
+      const measure = () => {
+        const sheets = doc.querySelectorAll('.a4-sheet');
+        const lastEl = sheets.length > 0 ? (sheets[sheets.length - 1] as HTMLElement) : null;
+        const h = lastEl
+          ? lastEl.offsetTop + lastEl.offsetHeight
+          : Math.max(doc.body?.scrollHeight || 0, 1123);
+        setIframeHeight(Math.max(h, 1123));
+      };
+      measure();
+      window.setTimeout(measure, 120);
+    }
+  };
+
+  const previewScale =
+    zoomMode === 'fit' && previewHostWidth > 0
+      ? Math.min(1, previewHostWidth / A4_PORTRAIT_WIDTH_PX)
+      : 1;
+  const isPreviewScaled = previewScale < 0.999;
 
   if (!activePegawai || !lkjModel) {
     return (
@@ -529,187 +593,6 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   const bab1TitleA = lkjModel.isStruktural
     ? 'A. Tugas Pokok dan Fungsi Jabatan'
     : 'A. Tugas Pokok';
-  const bab1TitleOnly = lkjModel.isStruktural
-    ? 'Tugas Pokok dan Fungsi Jabatan'
-    : 'Tugas Pokok';
-  const pkLabel = lkjModel.pkPhrase;
-  const pkSentenceStart =
-    lkjModel.tahapan === 'Perubahan'
-      ? 'Perjanjian kinerja perubahan'
-      : 'Perjanjian kinerja';
-  const [coverLineOpd, coverLineKota, coverLineTahun] =
-    lkjModel.coverBottomLines;
-  const frontMatter = buildLkjFrontMatterLists(lkjModel);
-  const cambriaStyle: React.CSSProperties = {
-    fontFamily: 'Cambria, Georgia, "Times New Roman", serif',
-  };
-  // A4 Portrait (210x297mm = 794x1123px), top/bottom margin 3cm (113px), left/right margin 2.3cm (87px).
-  const sheetClass =
-    'px-[87px] pt-[113px] pb-[48px] text-[12pt] leading-[1.65] flex flex-col justify-between';
-  const leaderDots = '.'.repeat(180);
-
-  const renderTocItem = (
-    item: (typeof frontMatter.daftarIsi)[number],
-    idx: number
-  ) => {
-    if (item.prefix) {
-      return (
-        <div key={idx} className="flex items-start text-[12pt] leading-[1.65]">
-          <span className="w-[84px] shrink-0">{item.prefix}</span>
-          <div className="relative flex-1 overflow-hidden pr-9">
-            <span className="bg-white pr-1 relative z-10">{item.title}</span>
-            <span
-              aria-hidden="true"
-              className="absolute whitespace-nowrap pl-1 tracking-[2px] text-zinc-800 select-none z-0"
-            >
-              {leaderDots}
-            </span>
-            <span className="absolute right-0 bottom-0 bg-white pl-1.5 z-10 tabular-nums">
-              {item.page}
-            </span>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div
-        key={idx}
-        className={`flex items-start text-[12pt] leading-[1.65] ${
-          item.isMain ? 'font-bold' : 'pl-7'
-        }`}
-      >
-        <div className="relative flex-1 overflow-hidden pr-9">
-          <span className="bg-white pr-1 relative z-10">{item.title}</span>
-          <span
-            aria-hidden="true"
-            className="absolute whitespace-nowrap pl-1 tracking-[2px] font-normal text-zinc-800 select-none z-0"
-          >
-            {leaderDots}
-          </span>
-          <span className="absolute right-0 bottom-0 bg-white pl-1.5 z-10 tabular-nums">
-            {item.page}
-          </span>
-        </div>
-      </div>
-    );
-  };
-
-  const renderStackedFraction = (
-    numerator: string,
-    denominator: string,
-    italic = false
-  ) => (
-    <span
-      className={`inline-flex flex-col items-center align-middle mx-1.5 text-[10pt] leading-[1.15] ${
-        italic ? 'italic' : ''
-      }`}
-    >
-      <span className="border-b border-black px-1.5 pb-0.5">{numerator}</span>
-      <span className="px-1.5 pt-0.5">{denominator}</span>
-    </span>
-  );
-
-  // 3-row table keeps left and right names horizontally aligned regardless of jabatan wrapping.
-  const renderAlignedSignatureBlock = (includeLeftParty: boolean) => (
-    <table
-      className={`w-full border-collapse ${
-        lkjModel.ttdAlign === 'left' ? 'text-left' : 'text-center'
-      } text-[12pt] leading-snug mt-6`}
-    >
-      <tbody>
-        <tr className="align-top">
-          <td className="w-1/2 px-3 align-top">
-            {includeLeftParty && (
-              <>
-                <div>Mengetahui,</div>
-                <div className="font-bold">{lkjModel.pihakKedua.jabatan}</div>
-              </>
-            )}
-          </td>
-          <td className="w-1/2 px-3 align-top">
-            <div>
-              {lkjModel.kota}, {lkjModel.tanggalFormatted}
-            </div>
-            <div className="font-bold">{lkjModel.pihakPertama.jabatan}</div>
-          </td>
-        </tr>
-        <tr>
-          <td className="w-1/2 h-28 px-3 align-middle">
-            {includeLeftParty && lkjModel.includeAnchor && (
-              <span className="inline-block font-mono text-xs px-2 py-0.5 rounded bg-amber-50 border border-dashed border-amber-400 text-zinc-900">
-                {lkjModel.anchorPihakKedua}
-              </span>
-            )}
-          </td>
-          <td className="w-1/2 h-28 px-3 align-middle">
-            {lkjModel.includeAnchor && (
-              <span className="inline-block font-mono text-xs px-2 py-0.5 rounded bg-amber-50 border border-dashed border-amber-400 text-zinc-900">
-                {lkjModel.anchorPihakPertama}
-              </span>
-            )}
-          </td>
-        </tr>
-        <tr className="align-top">
-          <td className="w-1/2 px-3 align-top">
-            {includeLeftParty && (
-              <>
-                <div className="font-bold underline">
-                  {lkjModel.pihakKedua.nama}
-                </div>
-                {!lkjModel.pihakKedua.isWaliKota && lkjModel.pihakKedua.nip && (
-                  <div className="text-[11pt]">
-                    NIP. {lkjModel.pihakKedua.nip}
-                  </div>
-                )}
-              </>
-            )}
-          </td>
-          <td className="w-1/2 px-3 align-top">
-            <div className="font-bold underline">
-              {lkjModel.pihakPertama.nama}
-            </div>
-            {!includeLeftParty && lkjModel.pihakPertama.pangkatGolongan && (
-              <div className="text-[11pt]">
-                {lkjModel.pihakPertama.pangkatGolongan}
-              </div>
-            )}
-            {lkjModel.pihakPertama.nip && (
-              <div className="text-[11pt]">NIP. {lkjModel.pihakPertama.nip}</div>
-            )}
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  );
-
-  const renderSheetFooter = (pageNum: string) => (
-    <div className="mt-10 pt-2 flex items-stretch text-[9pt] leading-snug">
-      <div className="w-10 shrink-0 bg-[#943634] text-white font-bold flex items-center justify-center py-1 px-1.5">
-        {pageNum}
-      </div>
-      <div className="flex-1 border-t border-zinc-600 py-1 px-2.5 text-zinc-900">
-        <span className="italic">
-          Laporan Kinerja {lkjModel.periodeLabel} {lkjModel.pihakPertama.jabatan}
-        </span>{' '}
-        |{' '}
-        <span className="font-bold">
-          {lkjModel.unitKerja.toUpperCase()}, {lkjModel.year}
-        </span>
-      </div>
-    </div>
-  );
-
-  const renderPreviewNarrativeList = (items: string[]) => {
-    const safeItems = items.length > 0 ? items : ['Tidak ada'];
-    return (
-      <ol className="list-decimal pl-12 space-y-0.5 text-justify">
-        {safeItems.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ol>
-    );
-  };
 
   return (
     <div className="space-y-4">
@@ -1297,790 +1180,41 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
           }
         >
         <div className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 text-center">
-          Pratinjau Kertas A4 Portrait (210 &times; 297 mm · Margin 3 cm / 2.3 cm · Cambria 12pt)
+          Pratinjau Kertas A4 Portrait (210 &times; 297 mm · Margin 3 cm / 2.3 cm · Cambria 12pt{dynamicPageCount > 0 ? ` · ${dynamicPageCount} halaman` : ''})
         </div>
-        {/* Cover Sheet (no page number, 3 vertical black lines + 3 separate bottom lines) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className="px-[87px] py-[105px] flex flex-col justify-between items-center text-center"
+        <div
+          ref={previewHostRef}
+          className={`w-full ${
+            zoomMode === 'actual' ? 'overflow-x-auto pb-2' : 'overflow-hidden'
+          }`}
         >
-          <div className="space-y-3">
-            <h1 className="text-[14pt] font-bold tracking-wide">{coverTitle}</h1>
-            <div className="text-[14pt] font-bold uppercase">
-              {lkjModel.pihakPertama.jabatan}
-            </div>
-          </div>
-
           <div
-            className="flex-1 flex items-center justify-center my-6"
-            dangerouslySetInnerHTML={{ __html: coverLinesSvg }}
-          />
-
-          <div className="space-y-3">
-            <div className="text-[11pt] font-bold uppercase whitespace-nowrap">
-              {coverLineOpd}
-            </div>
-            <div className="text-[12pt] font-bold uppercase">
-              {coverLineKota}
-            </div>
-            <div className="text-[12pt] font-bold">{coverLineTahun}</div>
+            style={{
+              width: isPreviewScaled
+                ? `${Math.floor(A4_PORTRAIT_WIDTH_PX * previewScale)}px`
+                : `${A4_PORTRAIT_WIDTH_PX}px`,
+              height: `${Math.ceil(iframeHeight * previewScale)}px`,
+              margin: '0 auto',
+            }}
+          >
+            <iframe
+              ref={previewIframeRef}
+              title={`Pratinjau Dokumen LKj ${lkjModel.periodeLabel} ${lkjModel.year}`}
+              srcDoc={previewHtml}
+              onLoad={handlePreviewIframeLoad}
+              scrolling="no"
+              style={{
+                width: `${A4_PORTRAIT_WIDTH_PX}px`,
+                height: `${iframeHeight}px`,
+                border: 'none',
+                background: 'transparent',
+                transform: isPreviewScaled ? `scale(${previewScale})` : undefined,
+                transformOrigin: 'top left',
+                display: 'block',
+              }}
+            />
           </div>
-        </A4SheetViewport>
-
-        {/* Kata Pengantar (Page i) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-3">
-            <h2 className="text-center font-bold text-[16pt] mb-5">
-              KATA PENGANTAR
-            </h2>
-            <p className="text-justify indent-[1.25cm]">
-              Puji syukur kami panjatkan ke hadirat Allah SWT karena atas
-              limpahan rahmat dan karunia-Nya maka Laporan Kinerja (LKj){' '}
-              {lkjModel.pihakPertama.jabatan} {lkjModel.periodeLabel} Tahun{' '}
-              {lkjModel.year} dapat diselesaikan tepat waktu. Laporan Kinerja
-              (LKj) sebagai bagian dari Sistem Akuntabilitas Kinerja Instansi
-              Pemerintah (SAKIP) merupakan salah satu cara untuk mewujudkan tata
-              kepemerintahan yang baik (good governance), mendorong peningkatan
-              pelayanan publik dan mencegah praktik Korupsi, Kolusi, dan
-              Nepotisme (KKN). Hal ini sekaligus bentuk laporan akuntabilitas
-              kepada masyarakat umumnya dan Aparatur Sipil Negara pada khususnya
-              bahwa {lkjModel.pihakPertama.jabatan} mempunyai komitmen dan tekad
-              yang kuat untuk melaksanakan kinerja organisasi yang berorientasi
-              pada hasil yang berupa output maupun outcomes.
-            </p>
-            <p className="text-justify indent-[1.25cm]">
-              Di sisi yang lain laporan ini juga disusun untuk memberikan
-              gambaran tentang tingkat keberhasilan capaian kinerja secara
-              berkala dalam pelaksanaan tugas pokok, fungsi, dan kewenangan di
-              dalam pengelolaan manajemen kinerja sebagai bentuk
-              pertanggungjawaban kinerja. Sebagai media akuntabilitas kinerja,
-              melalui laporan ini dapat diketahui tingkat efektivitas dan
-              efisiensi kinerja {lkjModel.pihakPertama.jabatan} melalui
-              pelaksanaan tugas dengan mendasarkan pada {pkLabel} Tahun{' '}
-              {lkjModel.year} yang telah ditetapkan.
-            </p>
-            {renderAlignedSignatureBlock(false)}
-          </div>
-          {renderSheetFooter('i')}
-        </A4SheetViewport>
-
-        {/* Daftar Isi (Page ii) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-4">
-            <h2 className="text-center font-bold text-[16pt] mb-6">
-              DAFTAR ISI
-            </h2>
-            <div className="space-y-1.5">
-              {frontMatter.daftarIsi.map((item, idx) =>
-                renderTocItem(item, idx)
-              )}
-            </div>
-          </div>
-          {renderSheetFooter('ii')}
-        </A4SheetViewport>
-
-        {/* Daftar Tabel (Page iii) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-4">
-            <h2 className="text-center font-bold text-[16pt] mb-6">
-              DAFTAR TABEL
-            </h2>
-            <div className="space-y-2">
-              {frontMatter.daftarTabel.map((item, idx) =>
-                renderTocItem(item, idx)
-              )}
-            </div>
-          </div>
-          {renderSheetFooter('iii')}
-        </A4SheetViewport>
-
-        {/* Daftar Gambar (Page iv) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-4">
-            <h2 className="text-center font-bold text-[16pt] mb-6">
-              DAFTAR GAMBAR
-            </h2>
-            <div className="space-y-2">
-              {frontMatter.daftarGambar.map((item, idx) =>
-                renderTocItem(item, idx)
-              )}
-            </div>
-          </div>
-          {renderSheetFooter('iv')}
-        </A4SheetViewport>
-
-        {/* BAB I Pendahuluan (Page 1) */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-3">
-            <div className="text-left font-bold text-[24pt] leading-[1.15] text-[#943634] border-b-2 border-[#943634] pb-2 mb-5">
-              <div>BAB I</div>
-              <div>PENDAHULUAN</div>
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="flex items-baseline font-bold text-[12pt]">
-                <span className="w-7 shrink-0">A.</span>
-                <span>{bab1TitleOnly}</span>
-              </h3>
-              <div className="space-y-1.5">
-                {parseTupoksiBlocks(lkjModel.tugasPokokFungsi).map((blk, idx) =>
-                  blk.kind === 'numbered' ? (
-                    <div
-                      key={idx}
-                      className="flex items-baseline pl-7 text-justify"
-                    >
-                      <span className="w-6 shrink-0">{blk.num}</span>
-                      <span className="flex-1">{blk.text}</span>
-                    </div>
-                  ) : (
-                    <p
-                      key={idx}
-                      className="pl-7 indent-[1.25cm] text-justify"
-                    >
-                      {blk.text}
-                    </p>
-                  )
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <h3 className="flex items-baseline font-bold text-[12pt]">
-                <span className="w-7 shrink-0">B.</span>
-                <span>Struktur Jabatan</span>
-              </h3>
-              <p className="pl-7 indent-[1.25cm] text-justify">
-                Struktur organisasi jabatan {lkjModel.pihakPertama.jabatan},
-                sebagaimana Gambar 1.1 di bawah ini:
-              </p>
-              <div className="text-center font-bold text-[11pt] pt-2">
-                Gambar 1. 1 Struktur Organisasi Jabatan{' '}
-                {lkjModel.pihakPertama.jabatan}
-              </div>
-              <div
-                className="w-full flex justify-center pt-1"
-                dangerouslySetInnerHTML={{ __html: lkjModel.strukturSvg }}
-              />
-            </div>
-          </div>
-          {renderSheetFooter('1')}
-        </A4SheetViewport>
-
-        {/* BAB II Akuntabilitas Kinerja Jabatan */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-3">
-            <div className="text-left font-bold text-[24pt] leading-[1.15] text-[#943634] border-b-2 border-[#943634] pb-2 mb-5">
-              <div>BAB II</div>
-              <div>AKUNTABILITAS KINERJA JABATAN</div>
-            </div>
-
-            <h3 className="flex items-baseline font-bold text-[12pt]">
-              <span className="w-7 shrink-0">A.</span>
-              <span>{pkLabel}</span>
-            </h3>
-            <p className="pl-7 indent-[1.25cm] text-justify">
-              {pkSentenceStart} merupakan dokumen yang berisikan penugasan dari
-              pimpinan instansi yang lebih tinggi kepada pimpinan instansi yang
-              lebih rendah untuk melaksanakan program/kegiatan dan sub kegiatan
-              yang disertai dengan indikator kinerja. Melalui{' '}
-              {pkLabel.toLowerCase()}, terwujudlah komitmen penerima amanah dan
-              kesepakatan antara penerima dan pemberi amanah atas kinerja
-              terukur tertentu berdasarkan tugas, fungsi, dan wewenang serta
-              sumber daya yang tersedia.
-            </p>
-            <p className="pl-7 indent-[1.25cm] text-justify">
-              {pkLabel} {lkjModel.pihakPertama.jabatan} Tahun {lkjModel.year}{' '}
-              adalah sebagai berikut:
-            </p>
-
-            <div className="text-center font-bold text-[11pt] pt-1">
-              Tabel 2. 1 {pkLabel} {lkjModel.pihakPertama.jabatan} Tahun{' '}
-              {lkjModel.year}
-            </div>
-            <table className="w-full border-collapse border border-black text-[9.5pt] leading-snug">
-              <thead>
-                <tr className="bg-zinc-200 text-center font-bold">
-                  <th className="border border-black py-1.5 px-1 w-[5%]">
-                    NO.
-                  </th>
-                  <th className="border border-black py-1.5 px-1.5 w-[23%]">
-                    {lkjModel.pkModel.sasaranColumnHeader}
-                  </th>
-                  <th className="border border-black py-1.5 px-1.5 w-[26%]">
-                    INDIKATOR KINERJA
-                  </th>
-                  <th className="border border-black py-1.5 px-1 w-[13%]">
-                    TARGET
-                  </th>
-                  <th className="border border-black py-1.5 px-1.5 w-[33%]">
-                    KETERANGAN
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {lkjModel.pkModel.sections.map((sec, sIdx) => (
-                  <React.Fragment key={sIdx}>
-                    {sec.sectionTitle && (
-                      <tr className="bg-zinc-100 font-bold">
-                        <td
-                          colSpan={5}
-                          className="border border-black py-1 px-2"
-                        >
-                          {sec.sectionTitle}
-                        </td>
-                      </tr>
-                    )}
-                    {sec.groups.map((g) =>
-                      g.items.map((it, i) => (
-                        <tr key={`${sIdx}-${g.no}-${i}`} className="align-top">
-                          {i === 0 && (
-                            <>
-                              <td
-                                rowSpan={g.items.length}
-                                className="border border-black py-1.5 px-1 text-center"
-                              >
-                                {g.no}
-                              </td>
-                              <td
-                                rowSpan={g.items.length}
-                                className="border border-black py-1.5 px-1.5"
-                              >
-                                {g.sasaranLabel}
-                              </td>
-                            </>
-                          )}
-                          <td className="border border-black py-1.5 px-1.5">
-                            {it.indikator}
-                          </td>
-                          <td className="border border-black py-1.5 px-1 text-center">
-                            {it.targetDisplay}
-                          </td>
-                          <td className="border border-black py-1.5 px-1.5 space-y-0.5 text-[9pt]">
-                            {!it.hideKeterangan && (
-                              <>
-                                <div className="whitespace-pre-line">
-                                  <span className="font-bold">Formulasi: </span>
-                                  {it.formulasi}
-                                </div>
-                                <div>
-                                  <span className="font-bold">
-                                    Tipe capaian:{' '}
-                                  </span>
-                                  {it.tipeCapaian}
-                                </div>
-                                <div>
-                                  <span className="font-bold">
-                                    Sumber data:{' '}
-                                  </span>
-                                  {it.sumberData}
-                                </div>
-                              </>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-
-            <h3 className="flex items-baseline font-bold text-[12pt] pt-3">
-              <span className="w-7 shrink-0">B.</span>
-              <span>Capaian Kinerja</span>
-            </h3>
-            <p className="pl-7 indent-[1.25cm] text-justify">
-              Pengukuran capaian kinerja dilakukan dengan cara membandingkan
-              antara target dengan realisasi indikator kinerja kegiatan.
-            </p>
-
-            <div className="pl-7 space-y-3">
-              <div className="flex items-baseline text-justify">
-                <span className="w-6 shrink-0">1.</span>
-                <div className="flex-1 space-y-2">
-                  <div>
-                    Apabila semakin tinggi realisasi menunjukkan semakin
-                    tingginya kinerja atau semakin rendah realisasi menunjukkan
-                    makin rendahnya kinerja dengan rumus:
-                  </div>
-                  <div className="border-2 border-[#c0504d] px-4 py-2 text-[11pt] text-center">
-                    Capaian Indikator Kinerja ={' '}
-                    {renderStackedFraction('Realisasi', 'Target')} x 100%
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-baseline text-justify">
-                <span className="w-6 shrink-0">2.</span>
-                <div className="flex-1 space-y-2">
-                  <div>
-                    Apabila semakin tinggi realisasi menunjukkan semakin
-                    rendahnya kinerja atau semakin rendah realisasi menunjukkan
-                    semakin tingginya kinerja, rumus:
-                  </div>
-                  <div className="border-2 border-[#c0504d] px-4 py-2 text-[11pt] text-center">
-                    Capaian Indikator Kinerja ={' '}
-                    {renderStackedFraction('Target', 'Realisasi')} x 100%
-                  </div>
-                </div>
-              </div>
-
-              {lkjModel.isStruktural && (
-                <div className="flex items-baseline text-justify">
-                  <span className="w-6 shrink-0">3.</span>
-                  <div className="flex-1 space-y-1.5">
-                    <div>Rumus Efisiensi</div>
-                    <div>
-                      Rumus efisiensi penggunaan sumber daya sebagai berikut:
-                    </div>
-                    <div className="border-2 border-[#c0504d] px-4 py-2 text-[11pt] text-center">
-                      Efisiensi = ({' '}
-                      {renderStackedFraction(
-                        'capaian kinerja',
-                        'capaian anggaran',
-                        true
-                      )}{' '}
-                      ) &minus; 1 <span className="italic">x</span> 100
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="pl-7 pt-2">CAPAIAN INDIKATOR KINERJA</div>
-            <p className="pl-7 indent-[1.25cm] text-justify">
-              Penilaian capaian kinerja untuk setiap indikator kinerja sasaran
-              sesuai Permendagri Nomor 54 Tahun 2010, menggunakan interpretasi
-              penilaian dengan pengukuran dengan skala ordinal yaitu:
-            </p>
-
-            <div className="text-center font-bold text-[11pt]">
-              Tabel 2. 2 Pengukuran dengan Skala Ordinal
-            </div>
-            <table className="w-full border-collapse border border-black text-[10pt]">
-              <thead>
-                <tr className="bg-zinc-200 text-center font-bold">
-                  <th className="border border-black py-1.5 px-2 w-[35%]">
-                    Skala Ordinal
-                  </th>
-                  <th className="border border-black py-1.5 px-2 w-[65%]">
-                    Predikat / Kategori
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {SKALA_ORDINAL_ROWS.map((r) => (
-                  <tr key={r.skala}>
-                    <td className="border border-black py-1 px-2 text-center">
-                      {r.skala}
-                    </td>
-                    <td className="border border-black py-1 px-2">
-                      {r.predikat}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <p className="pl-7 indent-[1.25cm] text-justify pt-2">
-              Adapun capaian kinerja {lkjModel.pihakPertama.jabatan}{' '}
-              {lkjModel.periodeLabel} Tahun {lkjModel.year} sebagaimana Tabel
-              2.3 di bawah ini:
-            </p>
-
-            <div className="text-center font-bold text-[11pt]">
-              Tabel 2. 3 Pengukuran Kinerja {lkjModel.pihakPertama.jabatan}{' '}
-              {lkjModel.periodeLabel} Tahun {lkjModel.year}
-            </div>
-            <table className="w-full border-collapse border border-black text-[9.5pt]">
-              <thead>
-                <tr className="bg-zinc-200 text-center font-bold">
-                  <th className="border border-black py-1.5 px-1 w-[5%]">
-                    No.
-                  </th>
-                  <th className="border border-black py-1.5 px-1.5 w-[24%]">
-                    {lkjModel.sasaranColumnHeader}
-                  </th>
-                  <th className="border border-black py-1.5 px-1.5 w-[27%]">
-                    Indikator Kinerja
-                  </th>
-                  <th className="border border-black py-1.5 px-1 w-[11%]">
-                    Target Tahunan
-                  </th>
-                  <th className="border border-black py-1.5 px-1 w-[11%]">
-                    Target {lkjModel.periodeShortCol}
-                  </th>
-                  <th className="border border-black py-1.5 px-1 w-[11%]">
-                    Realisasi {lkjModel.periodeShortCol}
-                  </th>
-                  <th className="border border-black py-1.5 px-1 w-[11%]">
-                    % Capaian
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {lkjModel.measurementSections.map((sec) => (
-                  <React.Fragment key={sec.sectionLabel}>
-                    <tr className="bg-zinc-100 font-bold">
-                      <td colSpan={7} className="border border-black py-1 px-2">
-                        {sec.sectionLabel}
-                      </td>
-                    </tr>
-                    {sec.rows.map((r, rIdx) => (
-                      <tr
-                        key={`${sec.sectionLabel}-${r.no}-${rIdx}`}
-                        className="align-top"
-                      >
-                        {r.groupSize !== 0 && (
-                          <>
-                            <td
-                              rowSpan={r.groupSize > 1 ? r.groupSize : undefined}
-                              className="border border-black py-1.5 px-1 text-center"
-                            >
-                              {r.no}
-                            </td>
-                            <td
-                              rowSpan={r.groupSize > 1 ? r.groupSize : undefined}
-                              className="border border-black py-1.5 px-1.5"
-                            >
-                              {r.sasaran}
-                            </td>
-                          </>
-                        )}
-                        <td className="border border-black py-1.5 px-1.5">
-                          {r.indikator}
-                        </td>
-                        <td className="border border-black py-1.5 px-1 text-center">
-                          {r.targetTahunanDisplay}
-                        </td>
-                        <td className="border border-black py-1.5 px-1 text-center">
-                          {r.targetPeriodeDisplay}
-                        </td>
-                        <td className="border border-black py-1.5 px-1 text-center">
-                          {r.realisasiPeriodeDisplay}
-                        </td>
-                        <td className="border border-black py-1.5 px-1 text-center font-bold">
-                          {r.isZeroTargetWithRealisasi ? (
-                            <span className="text-[8pt]">
-                              Belum dapat dihitung
-                            </span>
-                          ) : (
-                            formatPct(r.capaianPercent)
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </React.Fragment>
-                ))}
-                <tr className="bg-zinc-200 font-bold">
-                  <td
-                    colSpan={6}
-                    className="border border-black py-1.5 px-2 text-right"
-                  >
-                    Rata-rata Capaian
-                  </td>
-                  <td className="border border-black py-1.5 px-1 text-center">
-                    {lkjModel.kinerjaBelumDapatDihitung ? (
-                      <span className="text-[8pt]">
-                        {lkjModel.rataRataCapaianKinerja === 0
-                          ? '0% (Belum dapat dihitung)'
-                          : 'Belum dapat dihitung'}
-                      </span>
-                    ) : (
-                      formatPct(lkjModel.rataRataCapaianKinerja)
-                    )}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            {lkjModel.kinerjaBelumDapatDihitung ? (
-              <p className="pl-7 indent-[1.25cm] text-justify pt-1">
-                Dari tabel di atas dapat dilihat bahwa capaian kinerja{' '}
-                {lkjModel.pihakPertama.jabatan} pada {lkjModel.periodeLabel}{' '}
-                <strong>belum dapat dihitung</strong>
-                {lkjModel.rataRataCapaianKinerja === 0 ? (
-                  <>
-                    {' '}
-                    (rata-rata capaian <strong>0%</strong>)
-                  </>
-                ) : null}
-                .
-                {lkjModel.kinerjaBelumDapatDihitungNote
-                  ? ` ${lkjModel.kinerjaBelumDapatDihitungNote}`
-                  : ''}
-              </p>
-            ) : (
-              <p className="pl-7 indent-[1.25cm] text-justify pt-1">
-                Dari tabel di atas dapat dilihat bahwa rata-rata capaian kinerja{' '}
-                {lkjModel.pihakPertama.jabatan} adalah sebesar{' '}
-                <strong>{formatPct(lkjModel.rataRataCapaianKinerja)}</strong>{' '}
-                dengan kategori <strong>{lkjModel.kategoriKinerja}</strong>.
-                {lkjModel.hasZeroTargetWithRealisasi &&
-                lkjModel.kinerjaBelumDapatDihitungNote
-                  ? ` ${lkjModel.kinerjaBelumDapatDihitungNote}`
-                  : ''}
-              </p>
-            )}
-
-            <div className="space-y-1">
-              <p className="pl-7 indent-[1.25cm] text-justify font-bold">
-                Faktor Pendukung keberhasilan capaian kinerja pada{' '}
-                {lkjModel.periodeLabel} ini adalah sebagai berikut:
-              </p>
-              {renderPreviewNarrativeList(lkjModel.faktorPendukung)}
-            </div>
-            <div className="space-y-1">
-              <p className="pl-7 indent-[1.25cm] text-justify font-bold">
-                Faktor Penghambat capaian kinerja pada {lkjModel.periodeLabel}{' '}
-                ini adalah sebagai berikut:
-              </p>
-              {renderPreviewNarrativeList(lkjModel.faktorPenghambat)}
-            </div>
-            <div className="space-y-1">
-              <p className="pl-7 indent-[1.25cm] text-justify font-bold">
-                Upaya yang dilakukan guna mendukung capaian kinerja pada periode
-                selanjutnya adalah sebagai berikut:
-              </p>
-              {renderPreviewNarrativeList(lkjModel.upayaTindakLanjut)}
-            </div>
-
-            {lkjModel.isStruktural && (
-              <div className="pt-3 space-y-3">
-                <h3 className="flex items-baseline font-bold text-[12pt]">
-                  <span className="w-7 shrink-0">C.</span>
-                  <span>Capaian Anggaran</span>
-                </h3>
-                <p className="pl-7 indent-[1.25cm] text-justify">
-                  Dalam rangka mencapai tujuan dan sasaran organisasi telah
-                  didukung dengan program dan kegiatan dalam APBD. Realisasi
-                  anggaran program dan kegiatan sebagai berikut:
-                </p>
-                <div className="text-center font-bold text-[11pt]">
-                  Tabel 2. 4 Pagu Anggaran dan Realisasi Belanja Langsung Tahun
-                  Anggaran {lkjModel.year}
-                </div>
-                <table className="w-full border-collapse border border-black text-[9.5pt]">
-                  <thead>
-                    <tr className="bg-zinc-200 text-center font-bold">
-                      <th className="border border-black py-1.5 px-1 w-[5%]">
-                        No
-                      </th>
-                      <th className="border border-black py-1.5 px-1.5 w-[35%]">
-                        {lkjModel.budgetColumnHeader}
-                      </th>
-                      <th className="border border-black py-1.5 px-1.5 w-[17%]">
-                        Pagu Tahunan (Rp)
-                      </th>
-                      <th className="border border-black py-1.5 px-1.5 w-[17%]">
-                        Target {lkjModel.periodeShortCol} (Rp)
-                      </th>
-                      <th className="border border-black py-1.5 px-1.5 w-[16%]">
-                        Realisasi {lkjModel.periodeShortCol} (Rp)
-                      </th>
-                      <th className="border border-black py-1.5 px-1 w-[10%]">
-                        % Capaian
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lkjModel.budgetRows.map((b) => (
-                      <tr key={b.no} className="align-top">
-                        <td className="border border-black py-1.5 px-1 text-center">
-                          {b.no}
-                        </td>
-                        <td className="border border-black py-1.5 px-1.5">
-                          {b.nama}
-                        </td>
-                        <td className="border border-black py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {formatRupiahPk(b.paguTahunan)}
-                        </td>
-                        <td className="border border-black py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {formatRupiahPk(b.targetSdPeriode)}
-                        </td>
-                        <td className="border border-black py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap">
-                          {formatRupiahPk(b.realisasiSdPeriode)}
-                        </td>
-                        <td className="border border-black py-1.5 px-1 text-center font-bold">
-                          {b.isZeroTargetWithRealisasi ? (
-                            <span className="text-[8pt]">
-                              Belum dapat dihitung
-                            </span>
-                          ) : (
-                            formatPct(b.capaianPercent)
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                    <tr className="bg-zinc-200 font-bold">
-                      <td
-                        colSpan={5}
-                        className="border border-black py-1.5 px-2 text-right"
-                      >
-                        Rata-rata Capaian Anggaran
-                      </td>
-                      <td className="border border-black py-1.5 px-1 text-center">
-                        {formatPct(lkjModel.rataRataCapaianAnggaran)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-
-                {lkjModel.efisiensiPercent === null ||
-                lkjModel.kinerjaBelumDapatDihitung ? (
-                  <p className="pl-7 indent-[1.25cm] text-justify">
-                    Dari tabel di atas dapat dilihat bahwa rata-rata realisasi
-                    anggaran pada {lkjModel.periodeLabel} adalah sebesar{' '}
-                    <strong>
-                      {formatPct(lkjModel.rataRataCapaianAnggaran)}
-                    </strong>
-                    . Apabila dibandingkan dengan capaian kinerja{' '}
-                    {lkjModel.periodeLabel}{' '}
-                    {lkjModel.kinerjaBelumDapatDihitung ? (
-                      <>
-                        yang <strong>belum dapat dihitung</strong>
-                      </>
-                    ) : (
-                      <>
-                        sebesar{' '}
-                        <strong>
-                          {formatPct(lkjModel.rataRataCapaianKinerja)}
-                        </strong>
-                      </>
-                    )}
-                    , maka tingkat efisiensi penggunaan sumber daya{' '}
-                    <strong>belum dapat dihitung</strong>.
-                  </p>
-                ) : (
-                  <p className="pl-7 indent-[1.25cm] text-justify">
-                    Dari tabel di atas dapat dilihat bahwa rata-rata realisasi
-                    anggaran pada {lkjModel.periodeLabel} adalah sebesar{' '}
-                    <strong>
-                      {formatPct(lkjModel.rataRataCapaianAnggaran)}
-                    </strong>
-                    . Apabila dibandingkan dengan capaian kinerja{' '}
-                    {lkjModel.periodeLabel} sebesar{' '}
-                    <strong>
-                      {formatPct(lkjModel.rataRataCapaianKinerja)}
-                    </strong>
-                    , maka tingkat efisiensi penggunaan sumber daya adalah
-                    sebesar{' '}
-                    <strong>{formatPct(lkjModel.efisiensiPercent)}</strong>.
-                  </p>
-                )}
-                <div className="space-y-1">
-                  <p className="pl-7 indent-[1.25cm] text-justify">
-                    Efisiensi tersebut dikarenakan beberapa hal di antaranya:
-                  </p>
-                  {renderPreviewNarrativeList(lkjModel.alasanEfisiensi)}
-                </div>
-              </div>
-            )}
-          </div>
-          {renderSheetFooter('2')}
-        </A4SheetViewport>
-
-        {/* BAB III Penutup + Aligned 2-Column Signature Block */}
-        <A4SheetViewport
-          orientation="portrait"
-          zoomMode={zoomMode}
-          style={cambriaStyle}
-          className={sheetClass}
-        >
-          <div className="space-y-3">
-            <div className="text-left font-bold text-[24pt] leading-[1.15] text-[#943634] border-b-2 border-[#943634] pb-2 mb-5">
-              <div>BAB III</div>
-              <div>PENUTUP</div>
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="flex items-baseline font-bold text-[12pt]">
-                <span className="w-7 shrink-0">A.</span>
-                <span>Kesimpulan</span>
-              </h3>
-              {lkjModel.kinerjaBelumDapatDihitung ? (
-                <p className="pl-7 indent-[1.25cm] text-justify">
-                  Berdasarkan hasil pengukuran kinerja di atas dapat disimpulkan
-                  bahwa realisasi capaian kinerja{' '}
-                  {lkjModel.pihakPertama.jabatan} {lkjModel.periodeLabel} Tahun{' '}
-                  {lkjModel.year} <strong>belum dapat dihitung</strong>
-                  {lkjModel.rataRataCapaianKinerja === 0 ? (
-                    <>
-                      {' '}
-                      (rata-rata capaian <strong>0%</strong>)
-                    </>
-                  ) : null}
-                  .
-                  {lkjModel.kinerjaBelumDapatDihitungNote
-                    ? ` ${lkjModel.kinerjaBelumDapatDihitungNote}`
-                    : ''}
-                </p>
-              ) : (
-                <p className="pl-7 indent-[1.25cm] text-justify">
-                  Berdasarkan hasil pengukuran kinerja di atas dapat disimpulkan
-                  bahwa realisasi capaian kinerja{' '}
-                  {lkjModel.pihakPertama.jabatan} {lkjModel.periodeLabel} Tahun{' '}
-                  {lkjModel.year} adalah sebesar{' '}
-                  <strong>{formatPct(lkjModel.rataRataCapaianKinerja)}</strong>{' '}
-                  dengan kategori <strong>"{lkjModel.kategoriKinerja}"</strong>.
-                  {lkjModel.hasZeroTargetWithRealisasi &&
-                  lkjModel.kinerjaBelumDapatDihitungNote
-                    ? ` ${lkjModel.kinerjaBelumDapatDihitungNote}`
-                    : ''}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="flex items-baseline font-bold text-[12pt]">
-                <span className="w-7 shrink-0">B.</span>
-                <span>Rekomendasi</span>
-              </h3>
-              <p className="pl-7 indent-[1.25cm] text-justify">
-                Berdasarkan kesimpulan di atas, maka yang dapat direkomendasikan
-                untuk perbaikan perencanaan kinerja{' '}
-                {lkjModel.pihakPertama.jabatan} {lkjModel.periodeLabel} Tahun{' '}
-                {lkjModel.year} adalah sebagai berikut:
-              </p>
-              {renderPreviewNarrativeList(lkjModel.rekomendasi)}
-            </div>
-
-            {renderAlignedSignatureBlock(true)}
-          </div>
-          {renderSheetFooter(lkjModel.isStruktural ? '5' : '4')}
-        </A4SheetViewport>
+        </div>
         </div>
       </div>
     </div>

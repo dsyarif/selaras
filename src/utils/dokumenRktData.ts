@@ -195,7 +195,7 @@ export function buildDokumenRktModel(
     tahapan = 'Penetapan',
     tanggalIso,
     kopImageUrl,
-    ttdAlign = 'center',
+    ttdAlign = 'left',
     includeAnchor = true,
     anchorTte = '${ttd_pengirim}',
   } = params;

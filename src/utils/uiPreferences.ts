@@ -23,7 +23,7 @@ export const KOP_IMAGE_UPDATED_EVENT = 'selaras-kop-image-updated';
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   fontFamily: 'poppins',
   fontScale: 'nyaman',
-  ttdAlign: 'center',
+  ttdAlign: 'left',
 };
 
 export function loadTtdAlignPreference(): SignatureAlignType {

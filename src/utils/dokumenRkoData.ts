@@ -290,7 +290,7 @@ export function buildDokumenRkoModel(
     tahapan,
     kopImageUrl,
     sumberDanaByKode,
-    ttdAlign = 'center',
+    ttdAlign = 'left',
     includeAnchor = true,
     anchorTte = '${ttd_pengirim}',
   } = params;

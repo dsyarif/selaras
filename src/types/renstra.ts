@@ -258,6 +258,10 @@ export interface YearPeriodeAccess {
   perubahanAktif: boolean;
   renaksiTargetAktif?: boolean; // Kunci input Target Renaksi triwulanan per tahun
   twAktif?: [boolean, boolean, boolean, boolean]; // Kunci input per Triwulan: [TW I, TW II, TW III, TW IV]
+  pkDefaultTanggalIso?: string; // Tanggal laporan default Dokumen PK dari Admin (YYYY-MM-DD)
+  lkjDefaultTanggalIso?: Partial<
+    Record<'tw1' | 'tw2' | 'tw3' | 'tw4' | 'tahunan', string>
+  >; // Tanggal laporan default Dokumen LKj per periode dari Admin (YYYY-MM-DD)
 }
 
 export interface PeriodeSettingsState {
