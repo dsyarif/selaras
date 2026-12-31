@@ -23,6 +23,7 @@ import {
   ListOrdered,
   AlignJustify,
   Layers,
+  PanelLeft,
   X,
 } from 'lucide-react';
 import {
@@ -66,6 +67,7 @@ import {
 } from '../utils/dokumenLkjData';
 import {
   buildDokumenLkjHtmlDocument,
+  buildLkjFrontMatterLists,
   downloadDokumenLkjDocx,
   printDokumenLkjPdf,
 } from '../utils/dokumenLkjDocx';
@@ -91,6 +93,14 @@ interface DokumenLkjPreviewViewProps {
   defaultTanggalIsoByPeriode?: Partial<Record<LkjPeriodeType, string>>;
   onSaveLkjNarrative: (record: LkjNarrativeRecord) => void;
   lockedPegawai?: MasterPegawai;
+  /** Callback saat periode TW pada pratinjau LKj diubah (agar Portal Pegawai sinkron status verifikasi). */
+  onPeriodeChange?: (periode: LkjPeriodeType) => void;
+  /** Bila true, tombol unduh PDF & Word dikunci (mis. belum Terverifikasi). */
+  isDownloadLocked?: boolean;
+  downloadLockMessage?: string;
+  /** Bila true, tombol Edit Narasi LKj dikunci (mis. status bukan Draf). */
+  isNarrativeLocked?: boolean;
+  narrativeLockMessage?: string;
 }
 
 function formatPct(val: number | null): string {
@@ -118,6 +128,11 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   defaultTanggalIsoByPeriode,
   onSaveLkjNarrative,
   lockedPegawai,
+  onPeriodeChange,
+  isDownloadLocked = false,
+  downloadLockMessage = 'Dokumen hanya dapat diunduh setelah berstatus Terverifikasi oleh Admin.',
+  isNarrativeLocked = false,
+  narrativeLockMessage = 'Narasi dikunci karena status TW bukan Draf.',
 }) => {
   const activePegawaiList = useMemo(
     () =>
@@ -142,8 +157,10 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
     }
   }, [safeDefaultPeriode, periodeTouched]);
 
+  const adminDateForPeriode = defaultTanggalIsoByPeriode?.[periode] || '';
+  const isDateLockedByAdmin = Boolean(lockedPegawai && adminDateForPeriode);
   const [tanggalIso, setTanggalIso] = useState<string>(
-    defaultTanggalIsoByPeriode?.[safeDefaultPeriode] ||
+    adminDateForPeriode ||
       `${selectedYear}-${LKJ_PERIODE_META[safeDefaultPeriode].defaultTanggalSuffix}`
   );
   const [includeAnchor, setIncludeAnchor] = useState<boolean>(true);
@@ -162,6 +179,8 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   const [iframeHeight, setIframeHeight] = useState<number>(1123 * 6);
   const [dynamicTocMap, setDynamicTocMap] = useState<Record<string, string>>({});
   const [dynamicPageCount, setDynamicPageCount] = useState<number>(0);
+  const [isNavPaneOpen, setIsNavPaneOpen] = useState<boolean>(true);
+  const [activeNavTarget, setActiveNavTarget] = useState<string>('kata-pengantar');
   const [ttdAlign, setTtdAlign] = useState<SignatureAlignType>(() =>
     loadTtdAlignPreference()
   );
@@ -271,11 +290,15 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
   }, [isFullscreen]);
 
   useEffect(() => {
-    setTanggalIso(
-      ownNarrative?.tanggalIso ||
-        defaultTanggalIsoByPeriode?.[periode] ||
-        `${selectedYear}-${LKJ_PERIODE_META[periode].defaultTanggalSuffix}`
-    );
+    if (isDateLockedByAdmin && adminDateForPeriode) {
+      setTanggalIso(adminDateForPeriode);
+    } else {
+      setTanggalIso(
+        ownNarrative?.tanggalIso ||
+          adminDateForPeriode ||
+          `${selectedYear}-${LKJ_PERIODE_META[periode].defaultTanggalSuffix}`
+      );
+    }
     setDraftTupoksi(
       storedNarrative?.tugasPokokFungsi ||
         activePegawai?.tugasPokokFungsi ||
@@ -290,6 +313,8 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
     narrativeKey,
     selectedYear,
     periode,
+    adminDateForPeriode,
+    isDateLockedByAdmin,
     ownNarrative,
     storedNarrative,
     activePegawai?.tugasPokokFungsi,
@@ -502,12 +527,40 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
     if (!liveNarrative) return;
     onSaveLkjNarrative({
       ...liveNarrative,
+      tanggalIso:
+        isDateLockedByAdmin && adminDateForPeriode
+          ? adminDateForPeriode
+          : tanggalIso,
       updatedAt: new Date().toISOString(),
     });
+    setIsEditorOpen(false);
     setSaveToast(
       `Narasi LKj ${LKJ_PERIODE_META[periode].label} ${selectedYear} berhasil disimpan.`
     );
     window.setTimeout(() => setSaveToast(''), 4000);
+  };
+
+  const navOutlineItems = useMemo(() => {
+    if (!lkjModel) return [];
+    const lists = buildLkjFrontMatterLists(lkjModel, dynamicTocMap);
+    return lists.daftarIsi;
+  }, [lkjModel, dynamicTocMap]);
+
+  const handleJumpToSection = (tocTarget?: string) => {
+    if (!tocTarget) return;
+    setActiveNavTarget(tocTarget);
+    const iframe = previewIframeRef.current;
+    const doc = iframe?.contentDocument;
+    if (!iframe || !doc) return;
+    const targetEl = doc.querySelector(`[data-toc-id="${tocTarget}"]`) as HTMLElement | null;
+    if (!targetEl) return;
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const prevBg = targetEl.style.backgroundColor;
+    targetEl.style.transition = 'background-color 0.25s ease';
+    targetEl.style.backgroundColor = 'rgba(245, 158, 11, 0.25)';
+    window.setTimeout(() => {
+      targetEl.style.backgroundColor = prevBg;
+    }, 1100);
   };
 
   const handleDownloadWord = async () => {
@@ -631,6 +684,7 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
                   onClick={() => {
                     setPeriodeTouched(true);
                     setPeriode(p.id);
+                    onPeriodeChange?.(p.id);
                   }}
                   className={`h-7 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
                     periode === p.id
@@ -700,13 +754,13 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto xl:flex-1">
-            <div className="col-span-2 sm:col-span-1 inline-flex items-center justify-center h-9 p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 lg:hidden">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center h-9 p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 lg:hidden">
               <button
                 type="button"
                 aria-pressed={zoomMode === 'fit'}
                 onClick={() => setZoomMode('fit')}
-                className={`flex-1 sm:flex-initial h-7.5 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   zoomMode === 'fit'
                     ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300'
@@ -718,7 +772,7 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
                 type="button"
                 aria-pressed={zoomMode === 'actual'}
                 onClick={() => setZoomMode('actual')}
-                className={`flex-1 sm:flex-initial h-7.5 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   zoomMode === 'actual'
                     ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300'
@@ -730,57 +784,105 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setIsEditorOpen((prev) => !prev)}
-              className={`col-span-2 sm:col-span-1 h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
-                isEditorOpen
-                  ? 'bg-amber-700 hover:bg-amber-800 text-white ring-2 ring-amber-400/50'
-                  : 'bg-amber-600 hover:bg-amber-700 text-white'
+              disabled={isNarrativeLocked}
+              title={isNarrativeLocked ? narrativeLockMessage : 'Edit narasi evaluasi LKj'}
+              onClick={() => {
+                if (isNarrativeLocked) return;
+                setIsEditorOpen((prev) => !prev);
+              }}
+              className={`h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
+                isEditorOpen && !isNarrativeLocked
+                  ? 'bg-amber-800 hover:bg-amber-900 text-white ring-2 ring-amber-400/50'
+                  : 'bg-amber-700 hover:bg-amber-800 text-white'
               }`}
             >
               <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{isEditorOpen ? 'Tutup Editor Narasi' : 'Edit Narasi LKj'}</span>
+              <span>{isEditorOpen && !isNarrativeLocked ? 'Tutup Narasi' : 'Edit Narasi'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => printDokumenLkjPdf(lkjModel)}
-              className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer"
-            >
-              <Printer
-                className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0"
-                aria-hidden="true"
-              />
-              <span className="truncate">Cetak / PDF</span>
-            </button>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isDownloadLocked}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  printDokumenLkjPdf(lkjModel);
+                }}
+                title={
+                  isDownloadLocked
+                    ? downloadLockMessage
+                    : 'Unduh atau cetak PDF'
+                }
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <Printer
+                  className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>PDF</span>
+              </button>
 
-            <button
-              type="button"
-              disabled={isDownloadingDocx}
-              onClick={() => void handleDownloadWord()}
-              className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <FileDown className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {isDownloadingDocx ? 'Menyiapkan...' : 'Word (.docx)'}
-              </span>
-            </button>
+              <button
+                type="button"
+                disabled={isDownloadingDocx || isDownloadLocked}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  void handleDownloadWord();
+                }}
+                title={
+                  isDownloadLocked
+                    ? downloadLockMessage
+                    : 'Unduh Word (.docx)'
+                }
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                <span>
+                  {isDownloadingDocx ? 'Menyiapkan...' : 'Word'}
+                </span>
+              </button>
+            </div>
 
             <span
               aria-hidden="true"
-              className="hidden sm:block sm:ml-auto h-5 w-px bg-zinc-200 dark:bg-zinc-800"
+              className="hidden sm:block h-5 w-px bg-zinc-200 dark:bg-zinc-800"
             />
 
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(true)}
-              className="col-span-2 sm:col-span-1 h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer"
-              title="Buka Pratinjau Penuh"
-            >
-              <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Lihat Penuh</span>
-            </button>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={isNavPaneOpen}
+                onClick={() => setIsNavPaneOpen((prev) => !prev)}
+                title={isNavPaneOpen ? 'Sembunyikan Navigation Pane' : 'Tampilkan Navigation Pane'}
+                className={`h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                  isNavPaneOpen
+                    ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-transparent'
+                    : 'bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 border-zinc-300 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-700'
+                }`}
+              >
+                <PanelLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Navigasi</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(true)}
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
+                title="Buka Pratinjau Penuh"
+              >
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Lihat Penuh</span>
+              </button>
+            </div>
           </div>
         </div>
+
+        {(isDownloadLocked || isNarrativeLocked) && (
+          <div className="text-[11px] font-medium text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2 flex flex-wrap gap-x-4 gap-y-1">
+            {isNarrativeLocked && <span>{narrativeLockMessage}</span>}
+            {isDownloadLocked && <span>{downloadLockMessage}</span>}
+          </div>
+        )}
 
         {/* Parameter Bar: Selaras satu garis horizontal */}
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2.5">
@@ -813,10 +915,24 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
             <input
               id="lkj-tanggal-input"
               type="date"
-              value={tanggalIso}
-              onChange={(e) => setTanggalIso(e.target.value)}
-              className="h-9 w-full px-3 text-xs font-mono font-semibold rounded-xl border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+              disabled={isDateLockedByAdmin}
+              value={isDateLockedByAdmin && adminDateForPeriode ? adminDateForPeriode : tanggalIso}
+              title={
+                isDateLockedByAdmin
+                  ? 'Tanggal ditetapkan oleh Admin'
+                  : 'Pilih tanggal laporan LKj'
+              }
+              onChange={(e) => {
+                if (isDateLockedByAdmin) return;
+                setTanggalIso(e.target.value);
+              }}
+              className="h-9 w-full px-3 text-xs font-mono font-semibold rounded-xl border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 disabled:opacity-65 disabled:cursor-not-allowed"
             />
+            {isDateLockedByAdmin && (
+              <span className="block text-[10px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium">
+                Ditetapkan oleh Admin
+              </span>
+            )}
           </div>
 
           <div>
@@ -967,13 +1083,6 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
                 </button>
               )}
               <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-xs cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Simpan Narasi {lkjModel.periodeLabel}</span>
-              </button>
-              <button
                 type="button"
                 onClick={() => setIsEditorOpen(false)}
                 aria-label="Tutup Editor Narasi"
@@ -1121,6 +1230,23 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
               />
             </div>
           )}
+
+          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditorOpen(false)}
+              className="inline-flex items-center justify-center h-9 px-4 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 h-9 px-5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Simpan Narasi {lkjModel.periodeLabel}</span>
+            </button>
+          </div>
         </form>
       )}
 
@@ -1146,20 +1272,29 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => printDokumenLkjPdf(lkjModel)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700"
+                disabled={isDownloadLocked}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  printDokumenLkjPdf(lkjModel);
+                }}
+                title={isDownloadLocked ? downloadLockMessage : 'Unduh atau cetak PDF'}
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <Printer className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-                <span>Cetak / PDF</span>
+                <Printer className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <span>PDF</span>
               </button>
               <button
                 type="button"
-                disabled={isDownloadingDocx}
-                onClick={() => void handleDownloadWord()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white disabled:opacity-50"
+                disabled={isDownloadingDocx || isDownloadLocked}
+                title={isDownloadLocked ? downloadLockMessage : 'Unduh Word (.docx)'}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  void handleDownloadWord();
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
-                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isDownloadingDocx ? 'Menyiapkan...' : 'Word (.docx)'}</span>
+                <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <span>{isDownloadingDocx ? 'Menyiapkan...' : 'Word'}</span>
               </button>
               <button
                 type="button"
@@ -1175,46 +1310,102 @@ export const DokumenLkjPreviewView: React.FC<DokumenLkjPreviewViewProps> = ({
         <div
           className={
             isFullscreen
-              ? 'flex-1 overflow-y-auto overflow-x-auto p-3 sm:p-6 space-y-6'
-              : 'space-y-6'
+              ? 'flex-1 min-h-0 flex overflow-hidden'
+              : 'flex flex-col lg:flex-row items-start gap-4'
           }
         >
-        <div className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 text-center">
-          Pratinjau Kertas A4 Portrait (210 &times; 297 mm · Margin 3 cm / 2.3 cm · Cambria 12pt{dynamicPageCount > 0 ? ` · ${dynamicPageCount} halaman` : ''})
-        </div>
-        <div
-          ref={previewHostRef}
-          className={`w-full ${
-            zoomMode === 'actual' ? 'overflow-x-auto pb-2' : 'overflow-hidden'
-          }`}
-        >
+          {isNavPaneOpen && (
+            <aside
+              aria-label="Navigation Pane Dokumen LKj"
+              className={
+                isFullscreen
+                  ? 'hidden md:flex flex-col w-64 shrink-0 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 overflow-y-auto p-3'
+                  : 'w-full lg:w-60 shrink-0 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3 lg:sticky lg:top-0 max-h-[300px] lg:max-h-[calc(100dvh-270px)] overflow-y-auto shadow-xs'
+              }
+            >
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-200 dark:border-zinc-800">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                  Navigation Pane
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsNavPaneOpen(false)}
+                  aria-label="Tutup Navigation Pane"
+                  className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <nav className="space-y-0.5">
+                {navOutlineItems.map((item) => {
+                  const isActive = activeNavTarget === item.tocTarget;
+                  return (
+                    <button
+                      key={item.tocTarget || item.title}
+                      type="button"
+                      onClick={() => handleJumpToSection(item.tocTarget)}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[11px] transition-colors cursor-pointer ${
+                        item.isMain ? 'font-bold' : 'pl-5 font-medium'
+                      } ${
+                        isActive
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <span className="truncate">{item.title}</span>
+                      <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 shrink-0 tabular-nums">
+                        {item.page}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+          )}
           <div
-            style={{
-              width: isPreviewScaled
-                ? `${Math.floor(A4_PORTRAIT_WIDTH_PX * previewScale)}px`
-                : `${A4_PORTRAIT_WIDTH_PX}px`,
-              height: `${Math.ceil(iframeHeight * previewScale)}px`,
-              margin: '0 auto',
-            }}
+            className={
+              isFullscreen
+                ? 'flex-1 overflow-y-auto overflow-x-auto p-3 sm:p-6 space-y-4'
+                : 'flex-1 min-w-0 w-full space-y-4'
+            }
           >
-            <iframe
-              ref={previewIframeRef}
-              title={`Pratinjau Dokumen LKj ${lkjModel.periodeLabel} ${lkjModel.year}`}
-              srcDoc={previewHtml}
-              onLoad={handlePreviewIframeLoad}
-              scrolling="no"
-              style={{
-                width: `${A4_PORTRAIT_WIDTH_PX}px`,
-                height: `${iframeHeight}px`,
-                border: 'none',
-                background: 'transparent',
-                transform: isPreviewScaled ? `scale(${previewScale})` : undefined,
-                transformOrigin: 'top left',
-                display: 'block',
-              }}
-            />
+            <div className="text-[11px] font-bold text-zinc-600 dark:text-zinc-400 text-center">
+              Pratinjau Kertas A4 Portrait (210 &times; 297 mm · Margin 3 cm / 2.3 cm · Cambria 12pt{dynamicPageCount > 0 ? ` · ${dynamicPageCount} halaman` : ''})
+            </div>
+            <div
+              ref={previewHostRef}
+              className={`w-full ${
+                zoomMode === 'actual' ? 'overflow-x-auto pb-2' : 'overflow-hidden'
+              }`}
+            >
+              <div
+                style={{
+                  width: isPreviewScaled
+                    ? `${Math.floor(A4_PORTRAIT_WIDTH_PX * previewScale)}px`
+                    : `${A4_PORTRAIT_WIDTH_PX}px`,
+                  height: `${Math.ceil(iframeHeight * previewScale)}px`,
+                  margin: '0 auto',
+                }}
+              >
+                <iframe
+                  ref={previewIframeRef}
+                  title={`Pratinjau Dokumen LKj ${lkjModel.periodeLabel} ${lkjModel.year}`}
+                  srcDoc={previewHtml}
+                  onLoad={handlePreviewIframeLoad}
+                  scrolling="no"
+                  style={{
+                    width: `${A4_PORTRAIT_WIDTH_PX}px`,
+                    height: `${iframeHeight}px`,
+                    border: 'none',
+                    background: 'transparent',
+                    transform: isPreviewScaled ? `scale(${previewScale})` : undefined,
+                    transformOrigin: 'top left',
+                    display: 'block',
+                  }}
+                />
+              </div>
+            </div>
           </div>
-        </div>
         </div>
       </div>
     </div>

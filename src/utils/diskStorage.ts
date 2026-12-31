@@ -7,6 +7,7 @@ import { MasterDataState } from '../types/master';
 import {
   AngkasDatabaseState,
   LkjDatabaseState,
+  PegawaiMonitoringState,
   PeriodeSettingsState,
   RealisasiDatabaseState,
   RenaksiDatabaseState,
@@ -36,6 +37,7 @@ export interface SimDiskDatabasePayload {
   realisasiState?: RealisasiDatabaseState;
   uraianTugasState?: UraianTugasDatabaseState;
   lkjState?: LkjDatabaseState;
+  pegawaiMonitoring?: PegawaiMonitoringState;
   periodeSettings?: PeriodeSettingsState;
 }
 

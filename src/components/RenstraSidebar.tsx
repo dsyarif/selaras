@@ -45,6 +45,7 @@ export type MainMenuTab =
   | 'angkas'
   | 'realisasi_kinerja'
   | 'realisasi_anggaran'
+  | 'monitoring_pegawai'
   | 'uraian_tugas'
   | 'uraian_tugas_p3kpw'
   | 'dokumen_rkt'
@@ -110,6 +111,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     items: [
       { id: 'realisasi_kinerja', label: 'Realisasi Kinerja', icon: TrendingUp },
       { id: 'realisasi_anggaran', label: 'Realisasi Anggaran', icon: Wallet },
+      { id: 'monitoring_pegawai', label: 'Monitoring Pegawai', icon: UserRound },
     ],
   },
   {

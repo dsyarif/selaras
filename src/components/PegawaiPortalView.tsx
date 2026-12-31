@@ -32,6 +32,7 @@ import {
   Type,
   Clock,
   Edit3,
+  MessageSquare,
 } from 'lucide-react';
 import {
   MasterBidang,
@@ -44,7 +45,10 @@ import {
   LkjDatabaseState,
   LkjNarrativeRecord,
   LkjPeriodeType,
+  MonitoringQuarter,
   P3kpwPeriodeType,
+  PegawaiMonitoringState,
+  PegawaiMonitoringStatus,
   PeriodeSettingsState,
   RealisasiDatabaseState,
   RealisasiKinerjaRecord,
@@ -63,6 +67,7 @@ import {
 } from '../types/renstra';
 import { RENSTRA_YEARS } from '../utils/cascadingRenstraData';
 import { SearchablePegawaiSelect } from './SearchablePegawaiSelect';
+import { InfoTooltip } from './InfoTooltip';
 import {
   AuthSession,
   buildPegawaiPohonKinerjaTree,
@@ -74,6 +79,12 @@ import {
   getYearTwAccess,
   isYearRenaksiTargetEditable,
 } from '../utils/periodeSettings';
+import {
+  getPegawaiMonitoringRecord,
+  getPegawaiMonitoringStatus,
+  lkjPeriodeToMonitoringQuarter,
+  MONITORING_STATUS_META,
+} from '../utils/pegawaiMonitoringData';
 import {
   autoDistributeTargetToTriwulan,
   calculateSdTriwulan,
@@ -130,6 +141,7 @@ interface PegawaiPortalViewProps {
   realisasiState: RealisasiDatabaseState;
   uraianTugasState: UraianTugasDatabaseState;
   lkjState: LkjDatabaseState;
+  monitoringState?: PegawaiMonitoringState;
   periodeSettings: PeriodeSettingsState;
   selectedYear: number;
   setSelectedYear: (year: number) => void;
@@ -153,6 +165,13 @@ interface PegawaiPortalViewProps {
   onSaveUraianTugas: (item: UraianTugasRecord) => void;
   onReorderUraianTugas?: (updates: { id: string; urutan: number }[]) => void;
   onSaveLkjNarrative: (record: LkjNarrativeRecord) => void;
+  onUpdateMonitoringStatus?: (params: {
+    year: number;
+    tw: MonitoringQuarter;
+    pegawaiNip: string;
+    status: PegawaiMonitoringStatus;
+    catatan?: string;
+  }) => void;
   onUpdatePegawaiPassword: (pegawaiId: string, newPassword: string) => void;
   onSwitchToAdmin?: () => void;
   onSelectPreviewPegawai?: (nip: string) => void;
@@ -219,6 +238,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   realisasiState,
   uraianTugasState,
   lkjState,
+  monitoringState,
   periodeSettings,
   selectedYear,
   setSelectedYear,
@@ -236,6 +256,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   onSaveUraianTugas,
   onReorderUraianTugas,
   onSaveLkjNarrative,
+  onUpdateMonitoringStatus,
   onUpdatePegawaiPassword,
   onSwitchToAdmin,
   onSelectPreviewPegawai,
@@ -248,7 +269,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     'pohon' | 'uraian_tugas' | 'dokumen_pk' | 'dokumen_lkj'
   >('pohon');
   const [pohonDisplayMode, setPohonDisplayMode] = useState<'tree' | 'list'>(
-    'tree'
+    'list'
   );
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>(
     {}
@@ -317,7 +338,45 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     periodeSettings,
     selectedYear
   );
-  const canEditRenaksiTarget = portalIsEditable && isRenaksiTargetUnlocked;
+  const [monitoringTw, setMonitoringTw] = useState<MonitoringQuarter>(() =>
+    defaultLkjPeriode ? lkjPeriodeToMonitoringQuarter(defaultLkjPeriode) : 1
+  );
+
+  const monitoringTwStatuses = useMemo<[
+    PegawaiMonitoringStatus,
+    PegawaiMonitoringStatus,
+    PegawaiMonitoringStatus,
+    PegawaiMonitoringStatus,
+  ]>(() => {
+    if (!monitoringState) return ['draf', 'draf', 'draf', 'draf'];
+    return [
+      getPegawaiMonitoringStatus(monitoringState, selectedYear, 1, pegawai.nip),
+      getPegawaiMonitoringStatus(monitoringState, selectedYear, 2, pegawai.nip),
+      getPegawaiMonitoringStatus(monitoringState, selectedYear, 3, pegawai.nip),
+      getPegawaiMonitoringStatus(monitoringState, selectedYear, 4, pegawai.nip),
+    ];
+  }, [monitoringState, selectedYear, pegawai.nip]);
+
+  const activeMonitoringRecord = useMemo(
+    () =>
+      monitoringState
+        ? getPegawaiMonitoringRecord(
+            monitoringState,
+            selectedYear,
+            monitoringTw,
+            pegawai.nip
+          )
+        : undefined,
+    [monitoringState, selectedYear, monitoringTw, pegawai.nip]
+  );
+
+  const activeMonitoringStatus: PegawaiMonitoringStatus =
+    monitoringTwStatuses[monitoringTw - 1];
+  const isActiveTwDraft = activeMonitoringStatus === 'draf';
+  const isActiveTwVerified = activeMonitoringStatus === 'terverifikasi';
+
+  const canEditRenaksiTarget =
+    portalIsEditable && isRenaksiTargetUnlocked && isActiveTwDraft;
 
   const [isAddUtOpen, setIsAddUtOpen] = useState<boolean>(false);
   const [editingUtRecord, setEditingUtRecord] =
@@ -340,6 +399,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   // Modal: Ganti Kata Sandi
   const [isPasswordModalOpen, setIsPasswordModalOpen] =
     useState<boolean>(false);
+  const [isNoteModalOpen, setIsNoteModalOpen] = useState<boolean>(false);
   const [newPwd, setNewPwd] = useState<string>('');
   const [confirmPwd, setConfirmPwd] = useState<string>('');
   const [pwdError, setPwdError] = useState<string>('');
@@ -363,10 +423,16 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     };
   }, [isUiPrefsOpen]);
 
-  const twAktif = useMemo(
-    () => getYearTwAccess(periodeSettings, selectedYear),
-    [periodeSettings, selectedYear]
-  );
+  const twAktif = useMemo(() => {
+    const base = getYearTwAccess(periodeSettings, selectedYear);
+    if (!monitoringState) return base;
+    return [
+      base[0] && monitoringTwStatuses[0] === 'draf',
+      base[1] && monitoringTwStatuses[1] === 'draf',
+      base[2] && monitoringTwStatuses[2] === 'draf',
+      base[3] && monitoringTwStatuses[3] === 'draf',
+    ] as [boolean, boolean, boolean, boolean];
+  }, [periodeSettings, selectedYear, monitoringState, monitoringTwStatuses]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -626,8 +692,18 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
   const filteredOwnedList = pohonPribadi.ownedRows;
 
   const isSlotUnlocked = (slot: UraianTugasQuarterSlot): boolean => {
-    if (!periodeSettings.tahunRenja[slot.year]) return true;
-    return getYearTwAccess(periodeSettings, slot.year)[slot.quarter - 1];
+    const baseOpen = !periodeSettings.tahunRenja[slot.year]
+      ? true
+      : getYearTwAccess(periodeSettings, slot.year)[slot.quarter - 1];
+    if (!baseOpen) return false;
+    if (!monitoringState) return true;
+    const status = getPegawaiMonitoringStatus(
+      monitoringState,
+      slot.year,
+      slot.quarter as MonitoringQuarter,
+      pegawai.nip
+    );
+    return status === 'draf';
   };
 
   // --- Handlers: Target Renaksi ---
@@ -816,6 +892,7 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     slotIndex: 0 | 1 | 2 | 3,
     rawVal: string
   ) => {
+    if (!portalIsEditable || !twAktif[slotIndex]) return;
     const existing = row.existingRecord;
     const src: QuarterlyNullableTuple = existing?.nilaiTunggalTw
       ? [
@@ -995,6 +1072,18 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
     slotIndex: 0 | 1 | 2 | 3,
     rawVal: string
   ) => {
+    if (
+      !portalIsEditable ||
+      (monitoringState &&
+        getPegawaiMonitoringStatus(
+          monitoringState,
+          record.year,
+          (slotIndex + 1) as MonitoringQuarter,
+          pegawai.nip
+        ) !== 'draf')
+    ) {
+      return;
+    }
     const curTuple = normalizeQuarterlyNullableTuple(record.realisasiBersamaTw);
     const parsedVal = parseNullableInput(rawVal);
     if (parsedVal !== curTuple[slotIndex]) {
@@ -1245,35 +1334,55 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full md:w-auto shrink-0">
-            <button
-              type="button"
-              disabled={!canEditRenaksiTarget}
-              onClick={() => openRenaksiModal(row)}
-              title={
-                isRenaksiTargetUnlocked
-                  ? 'Edit Target Renaksi Triwulanan'
-                  : `Input Target Renaksi ${selectedYear} dikunci`
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <InfoTooltip
+              title="Target Renaksi"
+              description={
+                canEditRenaksiTarget
+                  ? 'Ubah target triwulanan'
+                  : 'Target terkunci (hanya dapat diubah saat status Draf)'
               }
-              className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-bold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 transition-colors disabled:opacity-40"
+              align="end"
             >
-              {isRenaksiTargetUnlocked ? (
-                <ListChecks className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-              ) : (
-                <Lock className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
-              )}
-              <span className="truncate">Target</span>
-            </button>
-            <button
-              type="button"
-              disabled={!portalIsEditable}
-              onClick={() => openRealisasiModal(row)}
-              title={isAutoRollup ? 'Lihat Rincian Capaian' : 'Detail / Catatan Realisasi Kinerja'}
-              className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white transition-colors disabled:opacity-40"
+              <button
+                type="button"
+                disabled={!canEditRenaksiTarget}
+                onClick={() => openRenaksiModal(row)}
+                className="h-8 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-xs font-bold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                {canEditRenaksiTarget ? (
+                  <ListChecks className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">Target</span>
+              </button>
+            </InfoTooltip>
+            <InfoTooltip
+              title={isAutoRollup ? 'Rincian Capaian' : 'Detail Realisasi'}
+              description={
+                isAutoRollup
+                  ? 'Lihat rincian perhitungan otomatis'
+                  : twAktif.some(Boolean) && portalIsEditable
+                  ? 'Isi detail atau catatan realisasi'
+                  : 'Terkunci (hanya bisa diedit saat status Draf)'
+              }
+              align="end"
             >
-              <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{isAutoRollup ? 'Rincian' : 'Detail'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={!isAutoRollup && (!portalIsEditable || !twAktif.some(Boolean))}
+                onClick={() => openRealisasiModal(row)}
+                className="h-8 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                {!isAutoRollup && (!portalIsEditable || !twAktif.some(Boolean)) ? (
+                  <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{isAutoRollup ? 'Rincian' : 'Detail'}</span>
+              </button>
+            </InfoTooltip>
           </div>
         </div>
 
@@ -1903,26 +2012,32 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
 
           {/* Desktop/Tablet Right Controls (sm+) */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
-            <div
-              role="group"
-              aria-label="Pilih Tahun"
-              className="hidden lg:flex items-center gap-0.5 bg-stone-100 dark:bg-zinc-950 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800"
+            <InfoTooltip
+              title="Tahun Anggaran"
+              description="Pilih tahun kinerja yang ingin dilihat atau diisi datanya."
+              align="end"
             >
-              {renstraYears.map((yr) => (
-                <button
-                  key={yr}
-                  type="button"
-                  onClick={() => setSelectedYear(yr)}
-                  className={`px-2 py-1 text-xs font-mono font-bold rounded-lg transition-colors ${
-                    selectedYear === yr
-                      ? 'bg-amber-800 text-white'
-                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  {yr}
-                </button>
-              ))}
-            </div>
+              <div
+                role="group"
+                aria-label="Pilih Tahun"
+                className="hidden lg:flex items-center gap-0.5 bg-stone-100 dark:bg-zinc-950 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800"
+              >
+                {renstraYears.map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setSelectedYear(yr)}
+                    className={`px-2 py-1 text-xs font-mono font-bold rounded-lg transition-colors ${
+                      selectedYear === yr
+                        ? 'bg-amber-800 text-white'
+                        : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                ))}
+              </div>
+            </InfoTooltip>
 
             <select
               aria-label="Pilih Tahun"
@@ -1938,35 +2053,46 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             </select>
 
             {!isPegawaiP3kpw && (
-              <div className="inline-flex items-center p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                {(['Penetapan', 'Perubahan'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTahapan(t)}
-                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors ${
-                      tahapan === t
-                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                        : 'text-zinc-600 dark:text-zinc-400'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
+              <InfoTooltip
+                title="Tahapan Dokumen"
+                description="Beralih antara data Penetapan awal tahun dan Perubahan setelah APBD Perubahan."
+                align="end"
+              >
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+                  {(['Penetapan', 'Perubahan'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTahapan(t)}
+                      className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors ${
+                        tahapan === t
+                          ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </InfoTooltip>
             )}
 
             {uiPrefs && onChangeUiPrefs && (
               <div className="relative" data-ui-prefs-popover>
-                <button
-                  type="button"
-                  onClick={() => setIsUiPrefsOpen((prev) => !prev)}
-                  title="Jenis Huruf & Ukuran Teks"
-                  aria-label="Pengaturan font dan ukuran teks"
-                  className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                <InfoTooltip
+                  title="Tampilan Teks"
+                  description="Ubah jenis huruf (Poppins / Urbanist) dan ukuran teks agar lebih nyaman dibaca."
+                  align="end"
                 >
-                  <Type className="w-4 h-4" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsUiPrefsOpen((prev) => !prev)}
+                    aria-label="Pengaturan font dan ukuran teks"
+                    className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    <Type className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </InfoTooltip>
 
                 {isUiPrefsOpen && (
                   <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg p-2.5 z-50 space-y-2 text-xs">
@@ -2028,78 +2154,106 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             )}
 
             {onSwitchToAdmin && (
-              <button
-                type="button"
-                onClick={onSwitchToAdmin}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90"
+              <InfoTooltip
+                title="Mode Admin"
+                description="Kembali ke dashboard Administrator untuk mengelola data master, Renstra, dan periode."
+                align="end"
               >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">Mode Admin</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={onSwitchToAdmin}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Mode Admin</span>
+                </button>
+              </InfoTooltip>
             )}
 
             {isCloudEnabled && onRefreshCloudData && (
-              <button
-                type="button"
-                disabled={isRefreshingCloud}
-                onClick={async () => {
-                  setIsRefreshingCloud(true);
-                  try {
-                    const ok = await onRefreshCloudData();
-                    if (ok) showToast('Data terbaru dari Supabase dimuat.');
-                  } finally {
-                    setIsRefreshingCloud(false);
-                  }
-                }}
-                title="Muat ulang data terbaru dari Supabase"
-                aria-label="Muat ulang data dari cloud"
-                className="p-2 rounded-xl text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-50"
+              <InfoTooltip
+                title="Muat Ulang Data"
+                description="Ambil pembaruan data terbaru dari server cloud Supabase."
+                align="end"
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${
-                    isRefreshingCloud ? 'animate-spin' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
+                <button
+                  type="button"
+                  disabled={isRefreshingCloud}
+                  onClick={async () => {
+                    setIsRefreshingCloud(true);
+                    try {
+                      const ok = await onRefreshCloudData();
+                      if (ok) showToast('Data terbaru dari Supabase dimuat.');
+                    } finally {
+                      setIsRefreshingCloud(false);
+                    }
+                  }}
+                  aria-label="Muat ulang data dari cloud"
+                  className="p-2 rounded-xl text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${
+                      isRefreshingCloud ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </InfoTooltip>
             )}
 
-            <button
-              type="button"
-              onClick={() => setIsDark(!isDark)}
-              aria-label={isDark ? 'Mode terang' : 'Mode gelap'}
-              className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            <InfoTooltip
+              title={isDark ? 'Mode Terang' : 'Mode Gelap'}
+              description="Ganti tema tampilan layar antara mode terang dan gelap."
+              align="end"
             >
-              {isDark ? (
-                <Sun className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Moon className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-
-            {session.role === 'pegawai' && (
               <button
                 type="button"
-                onClick={() => {
-                  setPwdError('');
-                  setIsPasswordModalOpen(true);
-                }}
-                title="Ganti Kata Sandi"
-                aria-label="Ganti kata sandi"
+                onClick={() => setIsDark(!isDark)}
+                aria-label={isDark ? 'Mode terang' : 'Mode gelap'}
                 className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               >
-                <KeyRound className="w-4 h-4" aria-hidden="true" />
+                {isDark ? (
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                )}
               </button>
+            </InfoTooltip>
+
+            {session.role === 'pegawai' && (
+              <InfoTooltip
+                title="Ganti Kata Sandi"
+                description="Perbarui kata sandi akun Anda demi keamanan akses."
+                align="end"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPwdError('');
+                    setIsPasswordModalOpen(true);
+                  }}
+                  aria-label="Ganti kata sandi"
+                  className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <KeyRound className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </InfoTooltip>
             )}
 
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25"
+            <InfoTooltip
+              title="Keluar"
+              description="Akhiri sesi login Anda di Portal Pegawai SELARAS."
+              align="end"
             >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Keluar</span>
-            </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Keluar</span>
+              </button>
+            </InfoTooltip>
           </div>
         </div>
       </header>
@@ -2168,28 +2322,6 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
               {pegawai.jabatan} · {pegawai.bidangNama} ·{' '}
               <span className="font-mono">NIP {pegawai.nip}</span>
             </p>
-            {(hasLockedTw || !isRenaksiTargetUnlocked) && (
-              <div className="pt-0.5 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                {hasLockedTw && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      Input terbuka {selectedYear}:{' '}
-                      {twAktif
-                        .map((ok, idx) => (ok ? `TW ${idx + 1}` : null))
-                        .filter(Boolean)
-                        .join(', ') || 'Seluruh TW terkunci'}
-                    </span>
-                  </span>
-                )}
-                {!isRenaksiTargetUnlocked && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25">
-                    <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    <span>Target Renaksi {selectedYear} terkunci</span>
-                  </span>
-                )}
-              </div>
-            )}
           </div>
 
           <div
@@ -2238,6 +2370,125 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
           </div>
         </section>
 
+        {/* Status Pengisian & Verifikasi TW */}
+        {monitoringState && (
+          <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Pilih Triwulan Status Pengisian"
+                className="inline-flex items-center p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 gap-0.5"
+              >
+                {([1, 2, 3, 4] as MonitoringQuarter[]).map((tw) => {
+                  const st = monitoringTwStatuses[tw - 1];
+                  const dot = MONITORING_STATUS_META[st].dotClass;
+                  return (
+                    <button
+                      key={tw}
+                      type="button"
+                      aria-pressed={monitoringTw === tw}
+                      onClick={() => setMonitoringTw(tw)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        monitoringTw === tw
+                          ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
+                      <span>TW {tw === 1 ? 'I' : tw === 2 ? 'II' : tw === 3 ? 'III' : 'IV'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  MONITORING_STATUS_META[activeMonitoringStatus].badgeClass
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    MONITORING_STATUS_META[activeMonitoringStatus].dotClass
+                  }`}
+                />
+                <span>{MONITORING_STATUS_META[activeMonitoringStatus].label}</span>
+              </span>
+
+              <span className="hidden sm:inline text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                {MONITORING_STATUS_META[activeMonitoringStatus].description}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {activeMonitoringRecord?.catatan && (
+                <InfoTooltip
+                  title="Catatan Admin"
+                  description="Klik untuk membaca catatan revisi lengkap dari Admin."
+                  align="end"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIsNoteModalOpen(true)}
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/35 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Catatan</span>
+                  </button>
+                </InfoTooltip>
+              )}
+
+              {activeMonitoringStatus === 'draf' && onUpdateMonitoringStatus && (
+                <InfoTooltip
+                  title="Kirim Selesai Input"
+                  description="Kunci input TW ini dan kirim ke Admin untuk diverifikasi."
+                  align="end"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateMonitoringStatus({
+                        year: selectedYear,
+                        tw: monitoringTw,
+                        pegawaiNip: pegawai.nip,
+                        status: 'selesai_input',
+                      });
+                      showToast(
+                        `Status TW ${
+                          monitoringTw === 1
+                            ? 'I'
+                            : monitoringTw === 2
+                            ? 'II'
+                            : monitoringTw === 3
+                            ? 'III'
+                            : 'IV'
+                        } dikirim (Selesai Input).`
+                      );
+                    }}
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Selesai Input</span>
+                  </button>
+                </InfoTooltip>
+              )}
+
+              {activeMonitoringStatus === 'selesai_input' && (
+                <span className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-amber-500/10 text-amber-800 dark:text-amber-200 border border-amber-500/30">
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Menunggu Verifikasi</span>
+                </span>
+              )}
+
+              {activeMonitoringStatus === 'terverifikasi' && (
+                <span className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30">
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Siap Unduh</span>
+                </span>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Adaptive Portal Navigation */}
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
           <div
@@ -2251,163 +2502,214 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             }`}
           >
             {showPohonTab && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activePortalTab === 'pohon'}
-                onClick={() => setActivePortalTab('pohon')}
-                className={`min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-                  activePortalTab === 'pohon'
-                    ? 'bg-amber-800 text-white'
-                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-                }`}
+              <InfoTooltip
+                title="Pohon Kinerja Saya"
+                description="Lihat indikator kinerja yang Anda ampu serta isi target renaksi dan realisasi per triwulan."
+                align="start"
+                className="w-full sm:w-auto"
               >
-                <GitFork className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  <span className="sm:hidden">Pohon ({personalStats.pohonCount})</span>
-                  <span className="hidden sm:inline">Pohon Kinerja Saya ({personalStats.pohonCount})</span>
-                </span>
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activePortalTab === 'pohon'}
+                  onClick={() => setActivePortalTab('pohon')}
+                  className={`w-full sm:w-auto min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    activePortalTab === 'pohon'
+                      ? 'bg-amber-800 text-white'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <GitFork className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    <span className="sm:hidden">Pohon ({personalStats.pohonCount})</span>
+                    <span className="hidden sm:inline">Pohon Kinerja Saya ({personalStats.pohonCount})</span>
+                  </span>
+                </button>
+              </InfoTooltip>
             )}
 
             {showUraianTugasTab && (
+              <InfoTooltip
+                title="Uraian Tugas Saya"
+                description="Kelola daftar tugas harian/tambahan, atur urutan drag & drop, dan isi realisasi langsung."
+                className="w-full sm:w-auto"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activePortalTab === 'uraian_tugas'}
+                  onClick={() => setActivePortalTab('uraian_tugas')}
+                  className={`w-full sm:w-auto min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    activePortalTab === 'uraian_tugas'
+                      ? 'bg-amber-800 text-white'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    <span className="sm:hidden">Ur. Tugas ({personalStats.utCount})</span>
+                    <span className="hidden sm:inline">Uraian Tugas Saya ({personalStats.utCount})</span>
+                  </span>
+                </button>
+              </InfoTooltip>
+            )}
+
+            <InfoTooltip
+              title="Dokumen PK"
+              description="Pratinjau dan unduh dokumen Perjanjian Kinerja (PDF atau Word) sesuai data yang telah diisi."
+              className="w-full sm:w-auto"
+            >
               <button
                 type="button"
                 role="tab"
-                aria-selected={activePortalTab === 'uraian_tugas'}
-                onClick={() => setActivePortalTab('uraian_tugas')}
-                className={`min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-                  activePortalTab === 'uraian_tugas'
+                aria-selected={activePortalTab === 'dokumen_pk'}
+                onClick={() => setActivePortalTab('dokumen_pk')}
+                className={`w-full sm:w-auto min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                  activePortalTab === 'dokumen_pk'
                     ? 'bg-amber-800 text-white'
                     : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
                 }`}
               >
-                <ClipboardList className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  <span className="sm:hidden">Ur. Tugas ({personalStats.utCount})</span>
-                  <span className="hidden sm:inline">Uraian Tugas Saya ({personalStats.utCount})</span>
-                </span>
+                <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Dokumen PK</span>
               </button>
-            )}
+            </InfoTooltip>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activePortalTab === 'dokumen_pk'}
-              onClick={() => setActivePortalTab('dokumen_pk')}
-              className={`min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-                activePortalTab === 'dokumen_pk'
-                  ? 'bg-amber-800 text-white'
-                  : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-              }`}
+            <InfoTooltip
+              title="Dokumen LKj"
+              description="Pratinjau Laporan Kinerja per triwulan, edit narasi evaluasi, lalu unduh ke PDF atau Word."
+              align="end"
+              className="w-full sm:w-auto"
             >
-              <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Dokumen PK</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activePortalTab === 'dokumen_lkj'}
-              onClick={() => setActivePortalTab('dokumen_lkj')}
-              className={`min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-                activePortalTab === 'dokumen_lkj'
-                  ? 'bg-amber-800 text-white'
-                  : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Dokumen LKj</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePortalTab === 'dokumen_lkj'}
+                onClick={() => setActivePortalTab('dokumen_lkj')}
+                className={`w-full sm:w-auto min-h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                  activePortalTab === 'dokumen_lkj'
+                    ? 'bg-amber-800 text-white'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Dokumen LKj</span>
+              </button>
+            </InfoTooltip>
           </div>
 
           {activePortalTab === 'pohon' && pohonPribadi.ownedRows.length > 1 ? (
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
               <div className="grid grid-cols-2 sm:inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setPohonDisplayMode('tree')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                    pohonDisplayMode === 'tree'
-                      ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                      : 'text-zinc-600 dark:text-zinc-400'
-                  }`}
+                <InfoTooltip
+                  title="Daftar Fokus Input"
+                  description="Tampilan ringkas berbentuk daftar agar lebih cepat mengisi target dan realisasi indikator."
+                  align="end"
+                  className="w-full sm:w-auto"
                 >
-                  Pohon Kinerja
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPohonDisplayMode('list')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                    pohonDisplayMode === 'list'
-                      ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                      : 'text-zinc-600 dark:text-zinc-400'
-                  }`}
+                  <button
+                    type="button"
+                    onClick={() => setPohonDisplayMode('list')}
+                    className={`w-full sm:w-auto px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      pohonDisplayMode === 'list'
+                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Daftar Fokus Input
+                  </button>
+                </InfoTooltip>
+                <InfoTooltip
+                  title="Pohon Kinerja"
+                  description="Tampilan hierarki lengkap dari Tujuan, Sasaran, Program, hingga Sub Kegiatan."
+                  align="end"
+                  className="w-full sm:w-auto"
                 >
-                  Daftar Fokus Input
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setPohonDisplayMode('tree')}
+                    className={`w-full sm:w-auto px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      pohonDisplayMode === 'tree'
+                        ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Pohon Kinerja
+                  </button>
+                </InfoTooltip>
               </div>
             </div>
           ) : activePortalTab === 'uraian_tugas' ? (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               {isPegawaiP3kpw && (
-                <div
-                  role="group"
-                  aria-label="Filter Jenis Periode P3KPW"
-                  className="inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 gap-0.5"
+                <InfoTooltip
+                  title="Periode P3KPW"
+                  description="Saring uraian tugas berdasarkan periode kontrak JAN - SEP atau OKT - DES."
+                  align="end"
                 >
-                  {(
-                    [
-                      { id: 'all', label: 'Semua' },
-                      { id: 'jan_sep', label: 'JAN - SEP' },
-                      { id: 'okt_des', label: 'OKT - DES' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setPortalP3Filter(opt.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
-                        portalP3Filter === opt.id
-                          ? 'bg-purple-700 text-white'
-                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                  <div
+                    role="group"
+                    aria-label="Filter Jenis Periode P3KPW"
+                    className="inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 gap-0.5"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'jan_sep', label: 'JAN - SEP' },
+                        { id: 'okt_des', label: 'OKT - DES' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPortalP3Filter(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                          portalP3Filter === opt.id
+                            ? 'bg-purple-700 text-white'
+                            : 'text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </InfoTooltip>
               )}
 
               {canEditRenaksiTarget && (
-                <button
-                  type="button"
-                  title="Tambah Uraian Tugas Pribadi"
-                  onClick={() => {
-                    const defaultP3: P3kpwPeriodeType =
-                      portalP3Filter === 'okt_des' ? 'okt_des' : 'jan_sep';
-                    setEditingUtRecord(null);
-                    setUtFormMode(isPegawaiP3kpw ? 'p3kpw' : 'reguler');
-                    setUtFormP3kpwPeriode(defaultP3);
-                    setUtFormTugas('');
-                    setUtFormIndikator('');
-                    setUtFormSatuan('Dokumen');
-                    setUtFormTipe('akumulatif');
-                    setUtFormTargetTw(
-                      isPegawaiP3kpw
-                        ? defaultP3 === 'okt_des'
-                          ? ['0', '0', '0', '3']
-                          : ['3', '3', '3', '0']
-                        : ['3', '3', '3', '3']
-                    );
-                    setUtFormError('');
-                    setIsAddUtOpen(true);
-                  }}
-                  className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-amber-800 hover:bg-amber-900 text-white transition-colors ml-auto sm:ml-0"
+                <InfoTooltip
+                  title="Tambah Uraian Tugas"
+                  description="Tambahkan butir uraian tugas baru beserta indikator dan target triwulan."
+                  align="end"
                 >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Tambah</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaultP3: P3kpwPeriodeType =
+                        portalP3Filter === 'okt_des' ? 'okt_des' : 'jan_sep';
+                      setEditingUtRecord(null);
+                      setUtFormMode(isPegawaiP3kpw ? 'p3kpw' : 'reguler');
+                      setUtFormP3kpwPeriode(defaultP3);
+                      setUtFormTugas('');
+                      setUtFormIndikator('');
+                      setUtFormSatuan('Dokumen');
+                      setUtFormTipe('akumulatif');
+                      setUtFormTargetTw(
+                        isPegawaiP3kpw
+                          ? defaultP3 === 'okt_des'
+                            ? ['0', '0', '0', '3']
+                            : ['3', '3', '3', '0']
+                          : ['3', '3', '3', '3']
+                      );
+                      setUtFormError('');
+                      setIsAddUtOpen(true);
+                    }}
+                    className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-bold bg-amber-800 hover:bg-amber-900 text-white transition-colors ml-auto sm:ml-0"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Tambah</span>
+                  </button>
+                </InfoTooltip>
               )}
             </div>
           ) : null}
@@ -2840,6 +3142,10 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
               periodeSettings.tahunRenja[selectedYear]?.pkDefaultTanggalIso
             }
             lockedPegawai={pegawai}
+            isDownloadLocked={session.role === 'pegawai' && Boolean(monitoringState) && !isActiveTwVerified}
+            downloadLockMessage={`Unduh dokumen TW ${
+              monitoringTw === 1 ? 'I' : monitoringTw === 2 ? 'II' : monitoringTw === 3 ? 'III' : 'IV'
+            } hanya tersedia setelah status diverifikasi Admin. Status saat ini: ${MONITORING_STATUS_META[activeMonitoringStatus].label}.`}
           />
         )}
 
@@ -2865,6 +3171,17 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
             }
             onSaveLkjNarrative={onSaveLkjNarrative}
             lockedPegawai={pegawai}
+            onPeriodeChange={(p) =>
+              setMonitoringTw(lkjPeriodeToMonitoringQuarter(p))
+            }
+            isDownloadLocked={session.role === 'pegawai' && Boolean(monitoringState) && !isActiveTwVerified}
+            downloadLockMessage={`Unduh dokumen TW ${
+              monitoringTw === 1 ? 'I' : monitoringTw === 2 ? 'II' : monitoringTw === 3 ? 'III' : 'IV'
+            } hanya tersedia setelah status diverifikasi Admin. Status saat ini: ${MONITORING_STATUS_META[activeMonitoringStatus].label}.`}
+            isNarrativeLocked={session.role === 'pegawai' && Boolean(monitoringState) && !isActiveTwDraft}
+            narrativeLockMessage={`Edit narasi dikunci karena status TW ${
+              monitoringTw === 1 ? 'I' : monitoringTw === 2 ? 'II' : monitoringTw === 3 ? 'III' : 'IV'
+            } adalah ${MONITORING_STATUS_META[activeMonitoringStatus].label}.`}
           />
         )}
       </main>
@@ -3535,6 +3852,47 @@ export const PegawaiPortalView: React.FC<PegawaiPortalViewProps> = ({
               </button>
             </div>
           </form>
+        </ModalPortal>
+      )}
+
+      {isNoteModalOpen && activeMonitoringRecord?.catatan && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 bg-zinc-950/70 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
+                    Catatan Admin · TW {monitoringTw === 1 ? 'I' : monitoringTw === 2 ? 'II' : monitoringTw === 3 ? 'III' : 'IV'} {selectedYear}
+                  </h3>
+                  {activeMonitoringRecord.updatedBy && (
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Oleh {activeMonitoringRecord.updatedBy}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsNoteModalOpen(false)}
+                  aria-label="Tutup catatan admin"
+                  className="p-1 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-zinc-800 dark:text-zinc-100 whitespace-pre-wrap leading-relaxed">
+                {activeMonitoringRecord.catatan}
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsNoteModalOpen(false)}
+                  className="h-9 px-4 rounded-xl text-xs font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
         </ModalPortal>
       )}
     </div>

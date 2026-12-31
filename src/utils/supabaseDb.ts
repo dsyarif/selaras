@@ -8,6 +8,7 @@ import {
   AngkasDatabaseState,
   LkjDatabaseState,
   LkjNarrativeRecord,
+  PegawaiMonitoringState,
   PeriodeSettingsState,
   RealisasiAnggaranBulanRecord,
   RealisasiDatabaseState,
@@ -909,6 +910,10 @@ export async function fetchFromSupabaseDatabase(
       payload.periodeSettings = sliceMap.get('periode_settings')!
         .payload as PeriodeSettingsState;
     }
+    if (sliceMap.has('pegawai_monitoring')) {
+      payload.pegawaiMonitoring = sliceMap.get('pegawai_monitoring')!
+        .payload as PegawaiMonitoringState;
+    }
 
     // 3. Renaksi
     const renaksiMeta = sliceMap.get('renaksi_meta')?.payload as
@@ -1151,6 +1156,9 @@ export async function saveToSupabaseDatabase(
 
     if (partialPayload.periodeSettings) {
       putSlice('periode_settings', partialPayload.periodeSettings, 1);
+    }
+    if (partialPayload.pegawaiMonitoring) {
+      putSlice('pegawai_monitoring', partialPayload.pegawaiMonitoring, 1);
     }
 
     if (partialPayload.renaksiState) {

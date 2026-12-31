@@ -532,5 +532,35 @@ export interface LkjDatabaseState {
   records: Record<string, LkjNarrativeRecord>;
 }
 
+export type PegawaiMonitoringStatus =
+  | 'draf'
+  | 'selesai_input'
+  | 'terverifikasi';
+
+export type MonitoringQuarter = 1 | 2 | 3 | 4;
+
+/**
+ * Status monitoring & verifikasi input pegawai per tahun dan triwulan.
+ * - draf: pegawai dapat mengisi/mengubah data, belum boleh unduh dokumen
+ * - selesai_input: pegawai sudah selesai input, menunggu verifikasi admin (input dikunci)
+ * - terverifikasi: admin telah menyetujui (input dikunci, pegawai dapat unduh dokumen)
+ */
+export interface PegawaiMonitoringRecord {
+  key: string; // `${year}__${tw}__${normalizedNip}`
+  year: number;
+  tw: MonitoringQuarter;
+  pegawaiNip: string;
+  status: PegawaiMonitoringStatus;
+  catatan?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface PegawaiMonitoringState {
+  version: number;
+  lastUpdated: string;
+  records: Record<string, PegawaiMonitoringRecord>;
+}
+
 
 

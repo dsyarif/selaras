@@ -9,7 +9,10 @@ import {
   AngkasRecord,
   LkjDatabaseState,
   LkjNarrativeRecord,
+  MonitoringQuarter,
   P3kpwPeriodeType,
+  PegawaiMonitoringState,
+  PegawaiMonitoringStatus,
   PeriodeSettingsState,
   RealisasiAnggaranBulanRecord,
   RealisasiDatabaseState,
@@ -91,6 +94,12 @@ import {
   saveLkjToStorage,
 } from './utils/dokumenLkjData';
 import {
+  loadPegawaiMonitoringFromStorage,
+  PEGAWAI_MONITORING_STORAGE_KEY,
+  savePegawaiMonitoringToStorage,
+  upsertPegawaiMonitoringStatus,
+} from './utils/pegawaiMonitoringData';
+import {
   getYearTwAccess,
   isYearRenaksiTargetEditable,
   loadPeriodeSettingsFromStorage,
@@ -126,6 +135,7 @@ import { RenjaView } from './components/RenjaView';
 import { RenaksiView } from './components/RenaksiView';
 import { AngkasView } from './components/AngkasView';
 import { RealisasiView } from './components/RealisasiView';
+import { MonitoringPegawaiView } from './components/MonitoringPegawaiView';
 import { UraianTugasView } from './components/UraianTugasView';
 import { DokumenRktPreviewView } from './components/DokumenRktPreviewView';
 import { DokumenRkoPreviewView } from './components/DokumenRkoPreviewView';
@@ -213,6 +223,9 @@ export default function App() {
   const [lkjState, setLkjState] = useState<LkjDatabaseState>(() =>
     loadLkjFromStorage()
   );
+
+  const [monitoringState, setMonitoringState] =
+    useState<PegawaiMonitoringState>(() => loadPegawaiMonitoringFromStorage());
 
   const [periodeSettings, setPeriodeSettings] = useState<PeriodeSettingsState>(() =>
     loadPeriodeSettingsFromStorage()
@@ -482,6 +495,13 @@ export default function App() {
         JSON.stringify(diskData.periodeSettings)
       );
     }
+    if (diskData.pegawaiMonitoring && diskData.pegawaiMonitoring.records) {
+      setMonitoringState(diskData.pegawaiMonitoring);
+      localStorage.setItem(
+        PEGAWAI_MONITORING_STORAGE_KEY,
+        JSON.stringify(diskData.pegawaiMonitoring)
+      );
+    }
   };
 
   // Sinkronisasi awal dengan Supabase (jika aktif) atau file lokal `data/sim_database.json`
@@ -711,6 +731,23 @@ export default function App() {
         items: prev.items.filter((r) => r.id !== id),
       };
       saveUraianTugasToStorage(nextState);
+      return nextState;
+    });
+  };
+
+  const handleUpdatePegawaiMonitoringStatus = (params: {
+    year: number;
+    tw: MonitoringQuarter;
+    pegawaiNip: string;
+    status: PegawaiMonitoringStatus;
+    catatan?: string;
+  }) => {
+    setMonitoringState((prev) => {
+      const nextState = upsertPegawaiMonitoringStatus(prev, {
+        ...params,
+        updatedBy: getAuditActorName(authSession),
+      });
+      savePegawaiMonitoringToStorage(nextState);
       return nextState;
     });
   };
@@ -2140,6 +2177,7 @@ export default function App() {
           realisasiState={realisasiState}
           uraianTugasState={uraianTugasState}
           lkjState={lkjState}
+          monitoringState={monitoringState}
           periodeSettings={periodeSettings}
           selectedYear={selectedYear}
           setSelectedYear={setSelectedYear}
@@ -2159,6 +2197,7 @@ export default function App() {
           onSaveUraianTugas={handleSaveUraianTugas}
           onReorderUraianTugas={handleReorderUraianTugas}
           onSaveLkjNarrative={handleSaveLkjNarrative}
+          onUpdateMonitoringStatus={handleUpdatePegawaiMonitoringStatus}
           onUpdatePegawaiPassword={handleUpdatePegawaiPassword}
           onSwitchToAdmin={
             authSession.canSwitchToAdmin ? handleSwitchToAdminMode : undefined
@@ -2467,6 +2506,31 @@ export default function App() {
                   handleCopyRealisasiKinerjaPenetapanToPerubahanYear
                 }
                 onSwitchToRenja={() => setActiveTab('renja')}
+              />
+            )}
+
+            {/* MENU 6B: MONITORING & VERIFIKASI PEGAWAI */}
+            {activeTab === 'monitoring_pegawai' && (
+              <MonitoringPegawaiView
+                tujuans={renstraState.tujuans || []}
+                programs={renstraState.programs}
+                bidangList={masterState.bidangList}
+                pegawaiList={masterState.pegawaiList}
+                waliKota={masterState.waliKota}
+                renjaState={renjaState}
+                renaksiState={renaksiState}
+                angkasState={angkasState}
+                realisasiState={realisasiState}
+                uraianTugasState={uraianTugasState}
+                lkjState={lkjState}
+                periodeSettings={periodeSettings}
+                monitoringState={monitoringState}
+                selectedYear={selectedYear}
+                defaultLkjPeriode={detectedActivePeriod.lkjPeriode}
+                tahapan={renjaTahapan}
+                onChangeTahapan={setRenjaTahapan}
+                onUpdateStatus={handleUpdatePegawaiMonitoringStatus}
+                onSaveLkjNarrative={handleSaveLkjNarrative}
               />
             )}
 

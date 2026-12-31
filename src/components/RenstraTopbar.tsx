@@ -78,6 +78,11 @@ const TAB_META: Record<
     title: 'Realisasi Anggaran',
     showYearInSub: true,
   },
+  monitoring_pegawai: {
+    group: 'Realisasi',
+    title: 'Monitoring Pegawai',
+    showYearInSub: true,
+  },
   dokumen_rkt: {
     group: 'Dokumen SAKIP',
     title: 'Dokumen RKT',

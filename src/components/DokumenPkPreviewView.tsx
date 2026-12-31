@@ -73,6 +73,9 @@ interface DokumenPkPreviewViewProps {
   defaultTanggalIso?: string;
   /** Bila diisi, dokumen dikunci pada pegawai ini (mode Portal Pegawai). Bila kosong, admin bebas memilih pegawai. */
   lockedPegawai?: MasterPegawai;
+  /** Bila true, tombol unduh PDF & Word dikunci (mis. menunggu verifikasi Admin). */
+  isDownloadLocked?: boolean;
+  downloadLockMessage?: string;
 }
 
 function getDefaultTanggalIso(year: number): string {
@@ -98,6 +101,8 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   waliKota,
   defaultTanggalIso,
   lockedPegawai,
+  isDownloadLocked = false,
+  downloadLockMessage = 'Dokumen hanya dapat diunduh setelah berstatus Terverifikasi oleh Admin.',
 }) => {
   const activePegawaiList = useMemo(
     () =>
@@ -110,6 +115,7 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   const [selectedPegawaiId, setSelectedPegawaiId] = useState<string>(
     lockedPegawai?.id || activePegawaiList[0]?.id || ''
   );
+  const isDateLockedByAdmin = Boolean(lockedPegawai && defaultTanggalIso);
   const [tanggalIso, setTanggalIso] = useState<string>(
     () => defaultTanggalIso || getDefaultTanggalIso(selectedYear)
   );
@@ -198,6 +204,10 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
   }, [isFullscreen]);
 
   useEffect(() => {
+    if (isDateLockedByAdmin && defaultTanggalIso) {
+      setTanggalIso(defaultTanggalIso);
+      return;
+    }
     if (tanggalTouched) return;
     if (defaultTanggalIso) {
       setTanggalIso(defaultTanggalIso);
@@ -210,7 +220,7 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
       }
       return getDefaultTanggalIso(selectedYear);
     });
-  }, [selectedYear, defaultTanggalIso, tanggalTouched]);
+  }, [selectedYear, defaultTanggalIso, tanggalTouched, isDateLockedByAdmin]);
 
   const computedRealisasi = useMemo(
     () =>
@@ -372,13 +382,13 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto xl:flex-1">
-            <div className="col-span-2 sm:col-span-1 inline-flex items-center justify-center h-9 p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 xl:hidden">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center h-9 p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 xl:hidden">
               <button
                 type="button"
                 aria-pressed={zoomMode === 'fit'}
                 onClick={() => setZoomMode('fit')}
-                className={`flex-1 sm:flex-initial h-7.5 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   zoomMode === 'fit'
                     ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300'
@@ -390,7 +400,7 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
                 type="button"
                 aria-pressed={zoomMode === 'actual'}
                 onClick={() => setZoomMode('actual')}
-                className={`flex-1 sm:flex-initial h-7.5 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   zoomMode === 'actual'
                     ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
                     : 'text-zinc-600 dark:text-zinc-300'
@@ -400,42 +410,67 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => printDokumenPkPdf(pkModel)}
-              className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" aria-hidden="true" />
-              <span className="truncate">Cetak / PDF</span>
-            </button>
-            <button
-              type="button"
-              disabled={isDownloadingDocx}
-              onClick={() => void handleDownloadWord()}
-              className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <FileDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {isDownloadingDocx ? 'Menyiapkan...' : 'Word (.docx)'}
-              </span>
-            </button>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isDownloadLocked}
+                title={
+                  isDownloadLocked
+                    ? downloadLockMessage
+                    : 'Unduh atau cetak PDF'
+                }
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  printDokumenPkPdf(pkModel);
+                }}
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={isDownloadingDocx || isDownloadLocked}
+                title={
+                  isDownloadLocked
+                    ? downloadLockMessage
+                    : 'Unduh Word (.docx)'
+                }
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  void handleDownloadWord();
+                }}
+                className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                <span>
+                  {isDownloadingDocx ? 'Menyiapkan...' : 'Word'}
+                </span>
+              </button>
+            </div>
 
             <span
               aria-hidden="true"
-              className="hidden sm:block sm:ml-auto h-5 w-px bg-zinc-200 dark:bg-zinc-800"
+              className="hidden sm:block h-5 w-px bg-zinc-200 dark:bg-zinc-800"
             />
 
             <button
               type="button"
               onClick={() => setIsFullscreen(true)}
-              className="col-span-2 sm:col-span-1 h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer"
+              className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
               title="Buka Pratinjau Penuh"
             >
               <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Lihat Penuh</span>
+              <span>Lihat Penuh</span>
             </button>
           </div>
         </div>
+
+        {isDownloadLocked && (
+          <div className="text-[11px] font-medium text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2">
+            {downloadLockMessage}
+          </div>
+        )}
 
         {/* Parameter Bar: Selaras satu garis horizontal */}
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2.5">
@@ -467,13 +502,25 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
             <input
               id="pk-tanggal-input"
               type="date"
-              value={tanggalIso}
+              disabled={isDateLockedByAdmin}
+              value={isDateLockedByAdmin && defaultTanggalIso ? defaultTanggalIso : tanggalIso}
+              title={
+                isDateLockedByAdmin
+                  ? 'Tanggal ditetapkan oleh Admin'
+                  : 'Pilih tanggal penandatanganan dokumen PK'
+              }
               onChange={(e) => {
+                if (isDateLockedByAdmin) return;
                 setTanggalTouched(true);
                 setTanggalIso(e.target.value);
               }}
-              className="h-9 w-full px-3 text-xs font-mono font-semibold rounded-xl border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+              className="h-9 w-full px-3 text-xs font-mono font-semibold rounded-xl border border-zinc-300 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 disabled:opacity-65 disabled:cursor-not-allowed"
             />
+            {isDateLockedByAdmin && (
+              <span className="block text-[10px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium">
+                Ditetapkan oleh Admin
+              </span>
+            )}
           </div>
 
           <div>
@@ -575,20 +622,29 @@ export const DokumenPkPreviewView: React.FC<DokumenPkPreviewViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => printDokumenPkPdf(pkModel)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700"
+                disabled={isDownloadLocked}
+                title={isDownloadLocked ? downloadLockMessage : 'Unduh atau cetak PDF'}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  printDokumenPkPdf(pkModel);
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <Printer className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-                <span>Cetak / PDF</span>
+                <Printer className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <span>PDF</span>
               </button>
               <button
                 type="button"
-                disabled={isDownloadingDocx}
-                onClick={() => void handleDownloadWord()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-700 hover:bg-amber-800 text-white disabled:opacity-50"
+                disabled={isDownloadingDocx || isDownloadLocked}
+                title={isDownloadLocked ? downloadLockMessage : 'Unduh Word (.docx)'}
+                onClick={() => {
+                  if (isDownloadLocked) return;
+                  void handleDownloadWord();
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
-                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isDownloadingDocx ? 'Menyiapkan...' : 'Word (.docx)'}</span>
+                <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <span>{isDownloadingDocx ? 'Menyiapkan...' : 'Word'}</span>
               </button>
               <button
                 type="button"
